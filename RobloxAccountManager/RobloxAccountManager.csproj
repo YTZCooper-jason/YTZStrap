@@ -36,7 +36,18 @@
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
     <PublishDocumentationFiles>false</PublishDocumentationFiles>
     <PublishReferencesDocumentationFiles>false</PublishReferencesDocumentationFiles>
-    <DebugType Condition="'$(Configuration)' == 'Release'">embedded</DebugType>
+  </PropertyGroup>
+
+  <!-- v1.5: Release builds carry no debug information and no local folder names: no PDB (so no
+       source file paths), and PathMap rewrites the project folder to "YTZStrap" anywhere the
+       compiler would otherwise record it. -->
+  <PropertyGroup Condition="'$(Configuration)' == 'Release'">
+    <DebugType>none</DebugType>
+    <DebugSymbols>false</DebugSymbols>
+    <PathMap>$(MSBuildProjectDirectory)=YTZStrap</PathMap>
+  </PropertyGroup>
+
+  <PropertyGroup>
 
     <!-- YTZStrap branding (file properties, Task Manager, About page). Short versions: 1.1, 1.2,
          1.3 ... The auto-updater compares InformationalVersion with the GitHub release tag
