@@ -1,0 +1,83 @@
+# ==============================================================================
+#  YTZStrap - Built by YTZ / Cooper_jason
+#  Copyright (C) 2026 YTZ / Cooper_jason
+#
+#  Free software under the GNU General Public License v3.0 (see LICENSE).
+#  Forks and modified versions must stay open source under GPL-3.0 and must keep
+#  the credit "Built by YTZ / Cooper_jason" intact (LICENSE, section 7 terms).
+# ==============================================================================
+
+# ---- Your own data: NEVER commit these (accounts.json holds Roblox cookies) ----
+accounts.json
+accounts.json.*
+games.json
+settings.json
+players.json
+stats.json
+Backups/
+StrapData/
+ModsBackup/
+Updates/
+YTZStrap.portable
+*.webview2/
+*.WebView2/
+RobloxAccountManager_WebView_*/
+bootstrap.log
+layout_audit/
+
+# ---- Local working notes (never part of the repository) ----
+prompt.txt
+.claude/
+
+# ---- Build output ----
+[Bb]in/
+[Oo]bj/
+[Dd]ebug/
+[Rr]elease/
+[Pp]ublish/
+x64/
+x86/
+[Aa][Rr][Mm]64/
+artifacts/
+*.exe
+*.exe.old
+*.exe.download
+*.exe.part
+*.dll
+*.pdb
+
+# ---- Visual Studio / Rider / VS Code ----
+.vs/
+.idea/
+.vscode/*
+!.vscode/settings.json
+!.vscode/tasks.json
+!.vscode/launch.json
+*.user
+*.suo
+*.userprefs
+*.rsuser
+*.sln.docstates
+*.DotSettings.user
+
+# ---- NuGet ----
+*.nupkg
+*.snupkg
+packages/
+project.lock.json
+project.fragment.lock.json
+
+# ---- Test results, logs and caches ----
+[Tt]est[Rr]esult*/
+*.trx
+*.coverage
+*.log
+*.tmp
+*.cache
+
+# ---- OS files ----
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+.DS_Store

@@ -1,0 +1,147 @@
+# YTZStrap
+
+**Roblox multi-account launcher, FastFlag engine and bootstrapper. Built by YTZ / Cooper_jason.**
+
+[![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](LICENSE)
+[![Latest release](https://img.shields.io/github/v/release/YTZCooper-jason/YTZStrap)](https://github.com/YTZCooper-jason/YTZStrap/releases/latest)
+
+**Repository:** https://github.com/YTZCooper-jason/YTZStrap  ·  **Download:** https://github.com/YTZCooper-jason/YTZStrap/releases/latest
+
+> Copyright (C) 2026 YTZ / Cooper_jason. YTZStrap is free software under the
+> [GNU General Public License v3.0](LICENSE). If you fork or modify it, your version
+> **must stay open source under GPL-3.0** and **must keep the credit "Built by YTZ / Cooper_jason"**
+> in the LICENSE, this README, the source, and the in-app About page. See
+> [License and credit](#license-and-credit).
+
+---
+
+## Features
+
+- **Two modes:** Solo Strap (one account, Bloxstrap-style) and Multi-Alt Manager (many accounts at once).
+- **FastFlag engine:** allowlisted FastFlag profiles, a config watchdog, Flag Packs, Safe Mode and a dry-run preview.
+- **Bootstrapper:** can handle `roblox-player:` links, so **Play** on Roblox.com launches through YTZStrap with your profile and mods.
+- **Mods & textures:** content mods, skyboxes, cursor and sound slots, the Potato Texture Stripper and the Roblox UI tint. Every change is backed up with SHA-256 checks and can be restored to vanilla.
+- **Multi-account tools:** staggered group launch, Quick-Join, window grids, Auto-Rejoin, Anti-AFK, a process tuner, server tracking, Discord Rich Presence and webhook alerts.
+- **Install and updates:** a single-file exe, a step-by-step first-run installer, a clean uninstaller, and an opt-in updater: a gold banner tells you about a new release, and nothing downloads until you choose to.
+
+## Download and install
+
+1. Download **`YTZStrap-v<version>.exe`** (for example `YTZStrap-v1.5.exe`) from the
+   [latest release](https://github.com/YTZCooper-jason/YTZStrap/releases/latest). It's a single
+   standalone file, and you **don't need to install .NET**.
+2. Run it. On the first run the installer offers to:
+   - install to `%LocalAppData%\YTZStrap\YTZStrap.exe` for your Windows user only (no admin needed),
+   - add Start Menu and Desktop shortcuts,
+   - register the `roblox-player:` handler so that Play on Roblox.com opens YTZStrap,
+   - copy accounts and settings that are next to the downloaded exe.
+3. **Install** shows each step as it happens: creating the folder, installing the exe, registering
+   `roblox-player:` and creating the shortcuts. When it's done you choose **Launch YTZStrap** or **Close**.
+   YTZStrap also appears in **Settings > Apps > Installed apps**. The installed file is always
+   `YTZStrap.exe`, so shortcuts and the `roblox-player:` link keep working across updates.
+
+### Portable mode
+
+Choose **Run Portable** in the installer, or start `YTZStrap.exe --portable`. YTZStrap then runs
+from its own folder and keeps all its data there. A `YTZStrap.portable` file in that folder stores
+this choice. Delete that file to see the installer again.
+
+### Uninstall
+
+You can uninstall in two ways: **About > Updates & Install > Uninstall YTZStrap**, or
+**Settings > Apps > YTZStrap > Uninstall**. The uninstaller works in this order:
+
+1. **It restores vanilla Roblox first.** Modded textures, sounds, the skybox and the Roblox UI tint
+   come back from their verified backups, and the `ClientAppSettings.json` file that YTZStrap wrote
+   is removed.
+2. It gives `roblox-player:` back to Roblox and removes the shortcuts and the Apps & features entry.
+3. It deletes `YTZStrap.exe`. Your accounts, settings and backups are kept unless you tick
+   *Also delete my accounts, settings and backups*.
+
+If some Roblox files can't be restored (for example because Roblox is still running), the
+uninstaller stops and asks you first. It never deletes the backups those files still need.
+
+## Updates
+
+YTZStrap checks https://github.com/YTZCooper-jason/YTZStrap/releases out of the box. You can point it at
+another repository (a fork) on **About > Updates & Install**. It never downloads or restarts anything
+on its own:
+
+1. On startup (you can turn this off), or when you press **Check for Updates**, it reads the latest
+   **published** release. Drafts and pre-releases are skipped.
+2. When that release is newer, a gold banner appears across the top of the window:
+   *New Update Available: YTZStrap vX.Y is ready — [View & Update] [Later]*. The Updates card is
+   highlighted too.
+3. **View & Update** opens the update window. It shows *Current → Available*, the release notes, and
+   **Download & Update**, which runs these steps with a progress bar (percentage, MB and MB/s):
+   1. connecting to GitHub Releases,
+   2. downloading `YTZStrap-vX.Y.exe`,
+   3. verifying its size, its Windows program header and its SHA-256 (against the digest GitHub
+      publishes for the asset, when there is one),
+   4. staging it in `Updates\` next to the exe.
+4. **Launch YTZStrap vX.Y Now** swaps it in for `YTZStrap.exe` and restarts. **Close & Launch Later**
+   keeps it staged, and the banner offers it again. **Skip This Version** hides that release from the
+   startup check.
+
+YTZStrap sends GitHub no account data, just the release request with the user agent
+`YTZStrap-Updater/<version>`.
+
+## Building from source
+
+You need the .NET 10 SDK on Windows. Run this in the `RobloxAccountManager` project folder:
+
+```powershell
+dotnet build                 # debug build
+dotnet build -c Release --no-incremental   # must report 0 warnings, 0 errors
+dotnet publish -c Release                   # bin\Release\net10.0-windows\publish\YTZStrap.exe
+```
+
+The publish step makes one self-contained `YTZStrap.exe` (`PublishSingleFile`, `SelfContained`,
+`win-x64`). The .NET runtime, Windows Forms and the WebView2 loader are bundled inside it.
+
+When you run the app from Visual Studio with the debugger attached, it runs in place without the
+installer.
+
+### Publishing a release (so the updater finds it)
+
+1. Bump `<Version>`, `<AssemblyVersion>`, `<FileVersion>` (`1.6.0.0`) and `<InformationalVersion>`
+   (`1.6`) in `RobloxAccountManager.csproj`. Every title, badge, the installer, the updater and the
+   tray read the version from there.
+2. Run `dotnet publish -c Release`. Besides the normal publish folder, this writes
+   `YTZStrap-v1.6.exe` to `Desktop\YTZStrap-Release\` and `OneDrive\Desktop\YTZStrap-Release\`,
+   and removes older `YTZStrap*.exe` files there. (Change the folders with
+   `-p:YtzReleaseExportDirs="<a>;<b>"`, or turn this off with `-p:YtzSkipReleaseExport=true`.)
+3. Create a release on https://github.com/YTZCooper-jason/YTZStrap/releases/new tagged **`v1.6`**
+   and attach **`YTZStrap-v1.6.exe`**. The updater accepts any `.exe` asset whose name starts with
+   `YTZStrap`. Write the changes in the release notes, because YTZStrap shows them in the update window.
+
+## Command-line options
+
+| Option | What it does |
+|---|---|
+| `--portable` | Runs from the exe's folder without the installer. |
+| `--uninstall` | Opens the uninstaller (this is what Apps & features uses). |
+| `--solo` / `--multialt` | Starts in Solo Strap or Multi-Alt Manager mode. |
+| `--no-background-tune` | Never changes running Roblox clients (for automated checks). |
+| `--layout-audit=<folder>` | Screenshots and checks every page, writes a report and exits. |
+
+## License and credit
+
+**YTZStrap: Built by YTZ / Cooper_jason. Copyright (C) 2026 YTZ / Cooper_jason.**
+
+This program is free software. You can redistribute it and/or modify it under the terms of the
+**GNU General Public License v3.0** as published by the Free Software Foundation. It is
+distributed WITHOUT ANY WARRANTY. See [LICENSE](LICENSE) for the full text.
+
+The license includes these additional terms (GPL-3.0 section 7):
+
+- **Keep the credit.** The attribution "Built by YTZ / Cooper_jason" and the copyright notice must
+  stay intact in the LICENSE, this README, the source files that carry it, and the in-app About
+  page (including its License page). You may add your own credit next to it, but you may not
+  remove or replace it.
+- **Stay open source.** Every fork, modification or derivative work you distribute must be
+  licensed as a whole under GPL-3.0, with its complete source code available.
+- **Mark your changes.** A modified version must be clearly marked as changed. It must not claim to
+  be the original YTZStrap or to be endorsed by YTZ / Cooper_jason.
+
+YTZStrap isn't affiliated with, endorsed by or sponsored by Roblox Corporation. "Roblox" is a
+trademark of Roblox Corporation.

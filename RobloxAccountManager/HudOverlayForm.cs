@@ -1,0 +1,192 @@
+// YTZStrap - Built by YTZ / Cooper_jason. Licensed under GPL-3.0 (see LICENSE).
+using System.Drawing.Drawing2D;
+using System.Runtime.InteropServices;
+
+namespace RobloxAccountManager;
+
+/// <summary>v1.4: one HUD refresh (the Form1 side fills it from the live session tracker).</summary>
+public sealed record HudSnapshot(bool InGame, string Account, string Region, TimeSpan Uptime, string Ping, Color PingColor, string Game);
+
+/// <summary>
+/// v1.4: Live In-Game Session HUD Overlay. A small Obsidian &amp; Gold panel pinned to a corner of
+/// the screen Roblox is on, always on top and click-through (WS_EX_TRANSPARENT | WS_EX_LAYERED),
+/// never in the taskbar or Alt+Tab (WS_EX_TOOLWINDOW) and never takes focus (WS_EX_NOACTIVATE),
+/// so it cannot get in the way of the game. Shows Ping, Datacenter Region, Session Uptime and the
+/// active account; F9 shows / hides it (Form1 owns the hotkey). It only reads what the session
+/// tracker already knows (it never touches the Roblox process). Roblox in exclusive fullscreen
+/// draws over every window; the default borderless window mode shows the HUD.
+/// </summary>
+public sealed class HudOverlayForm : Form
+{
+    public static readonly string[] Corners = { "Top Left", "Top Right", "Bottom Left", "Bottom Right" };
+
+    private const int WS_EX_TRANSPARENT = 0x20;
+    private const int WS_EX_LAYERED = 0x80000;
+    private const int WS_EX_TOOLWINDOW = 0x80;
+    private const int WS_EX_NOACTIVATE = 0x08000000;
+    private const int WS_EX_TOPMOST = 0x8;
+
+    [DllImport("user32.dll")]
+    private static extern bool SetWindowPos(IntPtr hWnd, IntPtr after, int x, int y, int cx, int cy, uint flags);
+
+    private static readonly IntPtr HwndTopmost = new(-1);
+    private const uint SWP_NOSIZE = 0x1, SWP_NOMOVE = 0x2, SWP_NOACTIVATE = 0x10;
+
+    private readonly System.Windows.Forms.Timer _timer = new() { Interval = 1000 };
+    private readonly Func<HudSnapshot> _source;
+    private HudSnapshot _data = new(false, "--", "--", TimeSpan.Zero, "--", StrapPalette.Muted, string.Empty);
+
+    public HudOverlayForm(Func<HudSnapshot> source)
+    {
+        _source = source;
+        FormBorderStyle = FormBorderStyle.None;
+        ShowInTaskbar = false;
+        StartPosition = FormStartPosition.Manual;
+        TopMost = true;
+        BackColor = StrapPalette.Base;
+        Opacity = 0.9;
+        DoubleBuffered = true;
+        AutoScaleMode = AutoScaleMode.None;
+        Text = AppBrand.Name + " HUD";
+        _timer.Tick += (_, _) => RefreshNow();
+    }
+
+    /// <summary>"Top Left", "Top Right", "Bottom Left" or "Bottom Right".</summary>
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    public string Corner { get; set; } = "Top Right";
+
+    /// <summary>The Roblox window to pin to (its screen); IntPtr.Zero = the primary screen.</summary>
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    public Func<IntPtr>? TargetWindow { get; set; }
+
+    protected override bool ShowWithoutActivation => true;
+
+    protected override CreateParams CreateParams
+    {
+        get
+        {
+            CreateParams cp = base.CreateParams;
+            cp.ExStyle |= WS_EX_TRANSPARENT | WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST;
+            return cp;
+        }
+    }
+
+    protected override void OnShown(EventArgs e)
+    {
+        base.OnShown(e);
+        RefreshNow();
+        _timer.Start();
+    }
+
+    protected override void OnVisibleChanged(EventArgs e)
+    {
+        base.OnVisibleChanged(e);
+        if (Visible) _timer.Start();
+        else _timer.Stop();
+    }
+
+    public void RefreshNow()
+    {
+        if (IsDisposed) return;
+
+        try
+        {
+            _data = _source();
+        }
+        catch
+        {
+            // Keep the last values.
+        }
+
+        Place();
+        Invalidate();
+    }
+
+    private float Scale96 => DeviceDpi / 96f;
+
+    private void Place()
+    {
+        float s = Scale96;
+        var size = new Size((int)(236 * s), (int)(_data.InGame ? 112 * s : 58 * s));
+
+        Screen screen = Screen.PrimaryScreen ?? Screen.AllScreens[0];
+        try
+        {
+            IntPtr hwnd = TargetWindow?.Invoke() ?? IntPtr.Zero;
+            if (hwnd != IntPtr.Zero) screen = Screen.FromHandle(hwnd);
+        }
+        catch
+        {
+            // Primary screen.
+        }
+
+        Rectangle area = screen.WorkingArea;
+        int margin = (int)(14 * s);
+        int x = Corner.EndsWith("Left", StringComparison.Ordinal) ? area.Left + margin : area.Right - size.Width - margin;
+        int y = Corner.StartsWith("Top", StringComparison.Ordinal) ? area.Top + margin + (int)(38 * s) : area.Bottom - size.Height - margin;
+
+        if (Bounds != new Rectangle(new Point(x, y), size))
+        {
+            Bounds = new Rectangle(new Point(x, y), size);
+            using GraphicsPath path = StrapUi.RoundedRect(new RectangleF(0, 0, size.Width, size.Height), 10 * s);
+            Region?.Dispose();
+            Region = new Region(path);
+        }
+
+        // Stay above a Roblox window that was brought to the front.
+        if (IsHandleCreated) SetWindowPos(Handle, HwndTopmost, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        Graphics g = e.Graphics;
+        StrapUi.HighQuality(g);
+        float s = Scale96;
+        int w = ClientSize.Width, h = ClientSize.Height;
+        Color accent = StrapPalette.Accent;
+
+        using (var back = new LinearGradientBrush(new Rectangle(0, 0, w, h), Color.FromArgb(18, 18, 22), StrapPalette.Base, 90f))
+        {
+            g.FillRectangle(back, 0, 0, w, h);
+        }
+
+        using (GraphicsPath border = StrapUi.RoundedRect(new RectangleF(0.5f, 0.5f, w - 1.5f, h - 1.5f), 10 * s))
+        using (var pen = new Pen(Color.FromArgb(150, accent), Math.Max(1f, s)))
+        {
+            g.DrawPath(pen, border);
+        }
+
+        YtzEmblem.Draw(g, new RectangleF(10 * s, 9 * s, 18 * s, 18 * s), accent);
+        StrapUi.DrawText(g, AppBrand.Name + " HUD", StrapFonts.Pill, new Rectangle((int)(34 * s), (int)(9 * s), (int)(110 * s), (int)(18 * s)), accent);
+        StrapUi.DrawText(g, "F9", StrapFonts.Pill, new Rectangle(w - (int)(34 * s), (int)(9 * s), (int)(26 * s), (int)(18 * s)), StrapPalette.Muted);
+
+        if (!_data.InGame)
+        {
+            StrapUi.DrawText(g, "No live session", StrapFonts.Small, new Rectangle((int)(12 * s), (int)(32 * s), w - (int)(24 * s), (int)(18 * s)), StrapPalette.Muted);
+            return;
+        }
+
+        int top = (int)(32 * s), row = (int)(19 * s), labelW = (int)(64 * s);
+        Row(g, "Ping", _data.Ping, _data.PingColor, top, labelW, w, s);
+        Row(g, "Region", _data.Region, StrapPalette.Text, top + row, labelW, w, s);
+        Row(g, "Uptime", Format(_data.Uptime), StrapPalette.Text, top + row * 2, labelW, w, s);
+        Row(g, "Account", _data.Account, StrapPalette.Blend(accent, Color.White, 0.25f), top + row * 3, labelW, w, s);
+    }
+
+    private static void Row(Graphics g, string label, string value, Color color, int y, int labelW, int w, float s)
+    {
+        int x = (int)(12 * s);
+        StrapUi.DrawText(g, label, StrapFonts.Small, new Rectangle(x, y, labelW, (int)(18 * s)), StrapPalette.Muted);
+        StrapUi.DrawText(g, value, StrapFonts.BodySemibold, new Rectangle(x + labelW, y, w - labelW - x * 2, (int)(18 * s)), color);
+    }
+
+    private static string Format(TimeSpan span) =>
+        span.TotalHours >= 1 ? ((int)span.TotalHours) + ":" + span.Minutes.ToString("00") + ":" + span.Seconds.ToString("00")
+                             : span.Minutes.ToString("00") + ":" + span.Seconds.ToString("00");
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing) _timer.Dispose();
+        base.Dispose(disposing);
+    }
+}

@@ -1,0 +1,738 @@
+﻿// === PART 1 OF 2: START ===
+using System.Diagnostics;
+using System.Text;
+using Microsoft.Win32;
+
+namespace RobloxAccountManager;
+
+/// <summary>Phase 2: what happened to a splash-wrapped launch.</summary>
+public enum BootstrapOutcome
+{
+    Launched,
+    Cancelled
+}
+
+/// <summary>
+/// Phase 2: the parts of a roblox-player: URI, for example
+/// roblox-player:1+launchmode:play+gameinfo:&lt;ticket&gt;+launchtime:&lt;ms&gt;+placelauncherurl:&lt;encoded&gt;+browsertrackerid:&lt;id&gt;+robloxLocale:en_us+gameLocale:en_us+channel:
+/// </summary>
+public sealed record RobloxProtocolArgs(
+    string RawUri,
+    string LaunchMode,
+    string? GameInfo,
+    string? PlaceLauncherUrl,
+    string? BrowserTrackerId,
+    string? LaunchTime,
+    string? RobloxLocale,
+    string? GameLocale)
+{
+    /// <summary>A website Play click this launcher can start itself.</summary>
+    public bool IsPlay =>
+        string.Equals(LaunchMode, "play", StringComparison.OrdinalIgnoreCase) &&
+        !string.IsNullOrEmpty(GameInfo) && !string.IsNullOrEmpty(PlaceLauncherUrl);
+
+    /// <summary>The same command line RobloxLauncher.StartClient uses, plus launch time and locales.</summary>
+    public string BuildPlayerArguments()
+    {
+        var args = new StringBuilder("--app -t ").Append(GameInfo).Append(" -j \"").Append(PlaceLauncherUrl).Append('"');
+
+        if (!string.IsNullOrEmpty(BrowserTrackerId)) args.Append(" -b ").Append(BrowserTrackerId);
+        if (!string.IsNullOrEmpty(LaunchTime)) args.Append(" --launchtime=").Append(LaunchTime);
+        if (!string.IsNullOrEmpty(RobloxLocale)) args.Append(" --rloc ").Append(RobloxLocale);
+        if (!string.IsNullOrEmpty(GameLocale)) args.Append(" --gloc ").Append(GameLocale);
+
+        return args.ToString();
+    }
+}
+
+/// <summary>
+/// Phase 2 (Strap Launcher): the bootstrapper.
+///
+/// 1. Splash: RunWithSplashAsync wraps a launch in BootstrapSplashForm with the steps
+///    "Checking Roblox client...", "Syncing FastFlags &amp; Mods...", "Launching Roblox...".
+///    Form1 uses it for Single-Account Main launches only; batch, group and Auto-Rejoin launches
+///    stay silent (they never come through it).
+/// 2. roblox-player: protocol: RegisterProtocol points HKCU\Software\Classes\roblox-player at
+///    this exe (--strap-protocol "%1"), remembering the previous handler so UnregisterProtocol can
+///    put it back. Program.Main hands such a start to RunProtocolLaunch, which shows the splash,
+///    writes the SingleAccountMain FastFlags, the Main graphics profile and Mods\ (vanilla
+///    textures), then starts RobloxPlayerBeta.exe with the browser's gameinfo, placelauncherurl
+///    and browsertrackerid. Anything else (launchmode:app updates, a missing client, a URI it
+///    cannot parse) is forwarded untouched to the previous handler, so Roblox's own updater and
+///    the existing RobloxLauncher fallbacks keep working and nothing loops back here.
+///    Roblox re-registers itself when it updates; the manager re-applies the registration at
+///    start-up and once a minute while the option is on.
+/// </summary>
+public static class BootstrapLauncher
+{
+    public const string ProtocolArgument = "--strap-protocol";
+    public const string ProtocolScheme = "roblox-player";
+    public const string ProtocolKeyPath = @"Software\Classes\roblox-player";
+
+    private const string CommandSubKey = @"shell\open\command";
+    private const string PreviousCommandValue = "StrapLauncher.PreviousCommand";
+    private const string PreviousIconValue = "StrapLauncher.PreviousIcon";
+    private const string PreviousScopeValue = "StrapLauncher.PreviousScope";
+    private const string LogFileName = "bootstrap.log";
+
+    public const string StepCheckClient = "Checking Roblox client...";
+
+    // v1.4: the theme / loading screen and the skybox / FastFlags are separate splash steps.
+    public const string StepSyncUi = "Syncing Gold UI & Fonts...";
+    public const string StepSkyFlags = "Applying Skybox & Flags...";
+    public const string StepConnect = "Connecting to Server...";
+
+    public static readonly string[] StepNames = { StepCheckClient, StepSyncUi, StepSkyFlags, StepConnect };
+
+    public static string ExecutablePath => Environment.ProcessPath ?? Application.ExecutablePath;
+
+    public static string DataFolder => Path.Combine(AppContext.BaseDirectory, FlagWatchdogEngine.StrapDataFolderName);
+
+    private static string CommandFor(string exePath) => "\"" + exePath + "\" " + ProtocolArgument + " \"%1\"";
+
+    // =====================================================================
+    // Splash runner (used by Form1 and by the protocol launch)
+    // =====================================================================
+
+    /// <summary>
+    /// Shows the splash (owned by owner, or standalone when owner is null), runs work, then shows
+    /// "Roblox is starting" briefly and closes. Returns Cancelled when the user cancelled before
+    /// work called LockCancel. Any other exception from work is rethrown after the splash closed.
+    /// Must be called on the UI thread.
+    /// </summary>
+    public static async Task<BootstrapOutcome> RunWithSplashAsync(IWin32Window? owner, string subtitle,
+        Func<BootstrapSplashForm, CancellationToken, Task> work)
+    {
+        var splash = new BootstrapSplashForm(subtitle, standalone: owner == null);
+
+        try
+        {
+            if (owner != null) CenterOver(splash, owner);
+            splash.Show(owner);
+            splash.Update();
+
+            await work(splash, splash.CancellationToken);
+
+            splash.Complete("Roblox is starting. Have fun!");
+            await Task.Delay(900);
+            return BootstrapOutcome.Launched;
+        }
+        catch (OperationCanceledException) when (splash.IsDisposed || splash.IsCancelRequested)
+        {
+            return BootstrapOutcome.Cancelled;
+        }
+        finally
+        {
+            if (!splash.IsDisposed)
+            {
+                splash.Close();
+                splash.Dispose();
+            }
+        }
+    }
+
+    private static void CenterOver(Form splash, IWin32Window owner)
+    {
+        if (owner is not Form form || form.WindowState == FormWindowState.Minimized || !form.Visible) return;
+
+        splash.StartPosition = FormStartPosition.Manual;
+        float scale = form.DeviceDpi / 96f;
+        var size = new Size((int)(BootstrapSplashForm.DesignSize.Width * scale), (int)(BootstrapSplashForm.DesignSize.Height * scale));
+        splash.Location = new Point(
+            form.Left + (form.Width - size.Width) / 2,
+            form.Top + (form.Height - size.Height) / 2);
+    }
+
+    // =====================================================================
+    // Protocol registration (HKCU\Software\Classes\roblox-player)
+    // =====================================================================
+
+    /// <summary>True when roblox-player: currently opens this exe.</summary>
+    public static bool IsProtocolRegistered()
+    {
+        string? command = ReadCommand(Registry.CurrentUser, ProtocolKeyPath);
+        return IsOwnCommand(command);
+    }
+
+    private static bool IsOwnCommand(string? command) => IsCommandFor(command, ExecutablePath);
+
+    private static bool IsCommandFor(string? command, string exePath)
+    {
+        return command != null &&
+               command.Contains(exePath, StringComparison.OrdinalIgnoreCase) &&
+               command.Contains(ProtocolArgument, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// v1.3: a handler written by any copy of YTZStrap (the installed YTZStrap.exe, a portable
+    /// copy, or the older RobloxAccountManager.exe): they all pass --strap-protocol. Such a command
+    /// is never saved as "the previous Roblox handler", so unregistering always gives the link
+    /// back to Roblox itself.
+    /// </summary>
+    private static bool IsStrapCommand(string? command)
+    {
+        return command != null && command.Contains(ProtocolArgument, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static string? ReadCommand(RegistryKey hive, string keyPath)
+    {
+        try
+        {
+            using RegistryKey? key = hive.OpenSubKey(keyPath + "\\" + CommandSubKey);
+            return key?.GetValue(null) as string;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Makes roblox-player: open this exe for the current user. The handler that was there
+    /// (Roblox's, from HKCU or the machine-wide HKLM one) is saved first. Safe to call again:
+    /// when Roblox re-registered itself, its new command becomes the saved handler.
+    /// </summary>
+    public static bool RegisterProtocol(out string message) => RegisterProtocol(ExecutablePath, out message);
+
+    /// <summary>v1.3: RegisterProtocol for another exe (the installer registers the installed copy).</summary>
+    public static bool RegisterProtocol(string exePath, out string message)
+    {
+        try
+        {
+            string? userCommand = ReadCommand(Registry.CurrentUser, ProtocolKeyPath);
+
+            using RegistryKey key = Registry.CurrentUser.CreateSubKey(ProtocolKeyPath, writable: true);
+
+            if (!IsStrapCommand(userCommand))
+            {
+                // Remember the handler we are replacing.
+                string? previous = userCommand;
+                string scope = previous != null ? "HKCU" : "none";
+                string? previousIcon = null;
+
+                if (previous != null)
+                {
+                    using RegistryKey? icon = key.OpenSubKey("DefaultIcon");
+                    previousIcon = icon?.GetValue(null) as string;
+                }
+                else
+                {
+                    previous = ReadCommand(Registry.LocalMachine, @"SOFTWARE\Classes\roblox-player");
+                    if (previous != null) scope = "HKLM";
+                }
+
+                if (previous != null && !IsStrapCommand(previous))
+                {
+                    key.SetValue(PreviousCommandValue, previous);
+                }
+
+                if (previousIcon != null) key.SetValue(PreviousIconValue, previousIcon);
+                key.SetValue(PreviousScopeValue, scope);
+            }
+
+            key.SetValue(null, "URL: Roblox Protocol");
+            key.SetValue("URL Protocol", string.Empty);
+
+            using (RegistryKey icon = key.CreateSubKey("DefaultIcon"))
+            {
+                icon.SetValue(null, "\"" + exePath + "\",0");
+            }
+
+            using (RegistryKey command = key.CreateSubKey(CommandSubKey))
+            {
+                command.SetValue(null, CommandFor(exePath));
+            }
+
+            message = "roblox-player: now opens " + AppBrand.Name + ". Play on Roblox.com uses the Single-Account Main profile and Mods.";
+            return true;
+        }
+        catch (Exception ex)
+        {
+            message = "Could not register roblox-player: " + ex.Message;
+            return false;
+        }
+    }
+
+    /// <summary>Gives roblox-player: back to the handler saved by RegisterProtocol.</summary>
+    public static bool UnregisterProtocol(out string message)
+    {
+        try
+        {
+            using RegistryKey? key = Registry.CurrentUser.OpenSubKey(ProtocolKeyPath, writable: true);
+            if (key == null)
+            {
+                message = "roblox-player: was not registered to " + AppBrand.Name + ".";
+                return true;
+            }
+
+            string? command = ReadCommand(Registry.CurrentUser, ProtocolKeyPath);
+            if (!IsStrapCommand(command))
+            {
+                // Roblox already took it back; just drop our notes.
+                DeleteOurValues(key);
+                message = "roblox-player: already belongs to Roblox.";
+                return true;
+            }
+
+            string scope = key.GetValue(PreviousScopeValue) as string ?? "none";
+            string? previous = key.GetValue(PreviousCommandValue) as string;
+            string? previousIcon = key.GetValue(PreviousIconValue) as string;
+
+            if (scope == "HKCU" && previous != null)
+            {
+                using (RegistryKey commandKey = key.CreateSubKey(CommandSubKey))
+                {
+                    commandKey.SetValue(null, previous);
+                }
+
+                using (RegistryKey icon = key.CreateSubKey("DefaultIcon"))
+                {
+                    if (previousIcon != null) icon.SetValue(null, previousIcon);
+                }
+
+                DeleteOurValues(key);
+            }
+            else
+            {
+                // The user key was ours alone: remove it so the machine-wide handler (if any) applies.
+                key.Close();
+                Registry.CurrentUser.DeleteSubKeyTree(ProtocolKeyPath, throwOnMissingSubKey: false);
+            }
+
+            message = "roblox-player: was given back to Roblox.";
+            return true;
+        }
+        catch (Exception ex)
+        {
+            message = "Could not unregister roblox-player: " + ex.Message;
+            return false;
+        }
+    }
+
+    private static void DeleteOurValues(RegistryKey key)
+    {
+        foreach (string name in new[] { PreviousCommandValue, PreviousIconValue, PreviousScopeValue })
+        {
+            try
+            {
+                key.DeleteValue(name, throwOnMissingValue: false);
+            }
+            catch
+            {
+                // Ignore.
+            }
+        }
+    }
+
+    /// <summary>The handler RegisterProtocol replaced, or null.</summary>
+    private static string? GetPreviousCommand()
+    {
+        try
+        {
+            using RegistryKey? key = Registry.CurrentUser.OpenSubKey(ProtocolKeyPath);
+            string? previous = key?.GetValue(PreviousCommandValue) as string;
+            return IsStrapCommand(previous) ? null : previous;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+    // === PART 1 OF 2: END ===
+    // === PART 2 OF 2: START ===
+
+    // =====================================================================
+    // Protocol launch (a second process started by the browser)
+    // =====================================================================
+
+    /// <summary>True when args are "--strap-protocol &lt;uri&gt;" or a bare roblox-player: URI.</summary>
+    public static bool TryGetProtocolUri(string[] args, out string uri)
+    {
+        uri = string.Empty;
+        if (args.Length == 0) return false;
+
+        int index = 0;
+        if (string.Equals(args[0], ProtocolArgument, StringComparison.OrdinalIgnoreCase))
+        {
+            if (args.Length < 2) return false;
+            index = 1;
+        }
+
+        string candidate = args[index].Trim().Trim('"');
+        if (!candidate.StartsWith(ProtocolScheme + ":", StringComparison.OrdinalIgnoreCase)) return false;
+
+        uri = candidate;
+        return true;
+    }
+
+    public static bool TryParseProtocolUri(string uri, out RobloxProtocolArgs args)
+    {
+        args = new RobloxProtocolArgs(uri, string.Empty, null, null, null, null, null, null);
+
+        if (!uri.StartsWith(ProtocolScheme + ":", StringComparison.OrdinalIgnoreCase)) return false;
+
+        var values = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (string part in uri[(ProtocolScheme.Length + 1)..].Split('+'))
+        {
+            int colon = part.IndexOf(':');
+            if (colon <= 0) continue;
+            values[part[..colon]] = part[(colon + 1)..];
+        }
+
+        string? Get(string name) => values.TryGetValue(name, out string? v) && v.Length > 0 ? v : null;
+
+        string? placeLauncherUrl = Get("placelauncherurl");
+        if (placeLauncherUrl != null)
+        {
+            try
+            {
+                placeLauncherUrl = Uri.UnescapeDataString(placeLauncherUrl);
+            }
+            catch (UriFormatException)
+            {
+                return false;
+            }
+        }
+
+        args = new RobloxProtocolArgs(uri, Get("launchmode") ?? string.Empty, Get("gameinfo"), placeLauncherUrl,
+            Get("browsertrackerid"), Get("launchtime"), Get("robloxLocale"), Get("gameLocale"));
+
+        // Values go onto a command line: refuse anything that could break out of it.
+        string?[] parts = { args.GameInfo, args.PlaceLauncherUrl, args.BrowserTrackerId, args.LaunchTime, args.RobloxLocale, args.GameLocale };
+        return parts.All(p => p == null || (p.IndexOf('"') < 0 && p.IndexOfAny(new[] { '\r', '\n' }) < 0)) &&
+               new[] { args.GameInfo, args.BrowserTrackerId, args.LaunchTime, args.RobloxLocale, args.GameLocale }
+                   .All(p => p == null || !p.Contains(' '));
+    }
+
+    /// <summary>
+    /// Entry point for a browser launch (from Program.Main, before the Roblox mutex is touched, so
+    /// a running manager keeps its multi-instance mutex). Returns the process exit code.
+    /// </summary>
+    public static int RunProtocolLaunch(string uri)
+    {
+        // Phase 9: the splash uses the saved accent theme (set before any window exists).
+        try
+        {
+            StrapSettings saved = StrapSettings.Load(Path.Combine(DataFolder, StrapSettings.FileName));
+            saved.MigrateAccentToYtzGold(); // Phase 10: in memory only (the manager saves it).
+            StrapPalette.Accent = Color.FromArgb(saved.AccentArgb);
+        }
+        catch
+        {
+            // Default accent.
+        }
+
+        if (!TryParseProtocolUri(uri, out RobloxProtocolArgs args) || !args.IsPlay)
+        {
+            // launchmode:app (updates), studio links or anything unknown: Roblox handles it.
+            bool forwarded = ForwardToRoblox(uri, out string note);
+            Log((forwarded ? "Forwarded: " : "Forward failed: ") + note);
+
+            if (!forwarded)
+            {
+                MessageBox.Show(note, AppBrand.Name, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+
+            return forwarded ? 0 : 1;
+        }
+
+        int exitCode = 0;
+        var host = new Form
+        {
+            ShowInTaskbar = false,
+            FormBorderStyle = FormBorderStyle.None,
+            Opacity = 0,
+            Size = new Size(1, 1),
+            StartPosition = FormStartPosition.Manual,
+            Location = new Point(-32000, -32000)
+        };
+
+        host.Shown += async (_, _) =>
+        {
+            exitCode = await RunProtocolPlayAsync(args);
+            host.Close();
+        };
+
+        Application.Run(host);
+        return exitCode;
+    }
+
+    private static async Task<int> RunProtocolPlayAsync(RobloxProtocolArgs args)
+    {
+        int code = 0;
+        BootstrapSplashForm? errorSplash = null;
+
+        try
+        {
+            BootstrapOutcome outcome = await RunWithSplashAsync(null, "Bootstrapper  ·  Roblox.com  ·  Single-Account Main",
+                async (splash, ct) =>
+                {
+                    // 1. Client.
+                    splash.SetStep(0, StepCheckClient);
+                    string? exe = await Task.Run(RobloxLauncher.FindRobloxPlayerBetaPath, ct);
+
+                    if (exe == null)
+                    {
+                        splash.SetStatus("Roblox is not installed: handing over to the Roblox installer…");
+                        splash.LockCancel();
+                        if (!ForwardToRoblox(args.RawUri, out string forwardNote)) throw new InvalidOperationException(forwardNote);
+                        Log("No client found; forwarded to Roblox.");
+                        return;
+                    }
+
+                    ct.ThrowIfCancellationRequested();
+
+                    // 2. v1.4: Mods, the custom loading screen and the Roblox UI tint.
+                    splash.SetStep(1, StepSyncUi);
+                    string uiNote = await Task.Run(ApplyUiForBrowserLaunch, ct);
+                    splash.SetStatus(uiNote);
+                    Log(uiNote);
+
+                    ct.ThrowIfCancellationRequested();
+
+                    // 3. The skybox, Main FastFlags and the Main graphics profile.
+                    splash.SetStep(2, StepSkyFlags);
+                    string syncNote = await Task.Run(ApplySkyAndFlagsForBrowserLaunch, ct);
+                    splash.SetStatus(syncNote);
+                    Log(syncNote);
+
+                    ct.ThrowIfCancellationRequested();
+
+                    // 4. Start the client.
+                    splash.SetStep(3, StepConnect);
+                    splash.LockCancel();
+
+                    using Process? started = Process.Start(new ProcessStartInfo
+                    {
+                        FileName = exe,
+                        Arguments = args.BuildPlayerArguments(),
+                        WorkingDirectory = Path.GetDirectoryName(exe) ?? string.Empty,
+                        UseShellExecute = false
+                    });
+
+                    Log("Started " + exe + " for a browser launch.");
+                });
+
+            if (outcome == BootstrapOutcome.Cancelled)
+            {
+                Log("Browser launch cancelled.");
+                code = 2;
+            }
+        }
+        catch (Exception ex)
+        {
+            Log("Browser launch failed: " + ex);
+            code = 1;
+
+            errorSplash = new BootstrapSplashForm("Bootstrapper  ·  Roblox.com", standalone: true);
+            errorSplash.Show();
+            errorSplash.SetStep(3, StepConnect);
+            errorSplash.ShowError("Launch failed: " + ex.Message);
+            await errorSplash.WaitForCloseAsync();
+        }
+        finally
+        {
+            errorSplash?.Dispose();
+        }
+
+        return code;
+    }
+
+    /// <summary>
+    /// v1.4 splash step 2 ("Syncing Gold UI &amp; Fonts"): the Mods\ folder without the potato set,
+    /// the custom loading screen, then the Roblox logo &amp; UI tint in the saved color design (or
+    /// vanilla when off). Mods go first, so the tint leaves the files a mod owns alone. Never throws.
+    /// </summary>
+    private static string ApplyUiForBrowserLaunch()
+    {
+        var notes = new List<string>();
+        StrapSettings settings = StrapSettings.Load(Path.Combine(DataFolder, StrapSettings.FileName));
+
+        try
+        {
+            using var mods = new AssetModManager(DataFolder)
+            {
+                ModsEnabled = settings.ModsEnabled,
+                PotatoEnabled = settings.PotatoStripperEnabled
+            };
+
+            ModApplyResult modResult = mods.ApplyProfile(FlagProfileKind.SingleAccountMain, "browser launch");
+            notes.Add(modResult.Success ? "Mods: " + (modResult.Copied + modResult.Unchanged) + " file(s)" : modResult.Note);
+        }
+        catch (Exception ex)
+        {
+            notes.Add("Mods skipped: " + ex.Message);
+        }
+
+        // v1.4: the custom loading screen (vanilla is put back when it is set to Vanilla).
+        try
+        {
+            using var loading = new LoadingScreenManager(DataFolder);
+            LoadingApplyResult loadingResult = loading.EnsureSelectedApplied("browser launch");
+            if (!loadingResult.NothingToDo) notes.Add(loadingResult.Note);
+        }
+        catch (Exception ex)
+        {
+            notes.Add("Loading screen skipped: " + ex.Message);
+        }
+
+        // Phase 10: the Roblox logo & UI tint.
+        try
+        {
+            settings.MigrateAccentToYtzGold();
+            using var modsRef = new AssetModManager(DataFolder);
+            using var theme = new ClientThemeSyncManager(DataFolder, modsRef)
+            {
+                Enabled = settings.ClientThemeSync
+            };
+            theme.SetDesign(Color.FromArgb(settings.AccentArgb));
+            ClientThemeResult themeResult = theme.EnsureForLaunch("browser launch");
+            if (themeResult.Tinted + themeResult.Restored + themeResult.Failed > 0) notes.Add(themeResult.Note);
+        }
+        catch (Exception ex)
+        {
+            notes.Add("Client theme skipped: " + ex.Message);
+        }
+
+        // v1.4: the Sound Pack Studio slots are part of the Mods apply above (Mods-Slots).
+        return notes.Count == 0 ? "Gold UI in place." : string.Join("  ·  ", notes);
+    }
+
+    /// <summary>
+    /// v1.4 splash step 3 ("Applying Skybox &amp; Flags"): the chosen skybox (a Roblox update that
+    /// replaced it is repaired here too), SingleAccountMain FastFlags (when the watchdog is on in
+    /// the strap settings) and the Main graphics profile. Never throws.
+    /// </summary>
+    private static string ApplySkyAndFlagsForBrowserLaunch()
+    {
+        var notes = new List<string>();
+        StrapSettings settings = StrapSettings.Load(Path.Combine(DataFolder, StrapSettings.FileName));
+
+        try
+        {
+            using var sky = new SkyboxManager(DataFolder) { SelectedPreset = settings.SelectedSkybox };
+            SkyApplyResult skyResult = sky.EnsureSelectedApplied("browser launch");
+            notes.Add(skyResult.NothingToDo ? "Skybox: " + settings.SelectedSkybox : skyResult.Note);
+        }
+        catch (Exception ex)
+        {
+            notes.Add("Skybox skipped: " + ex.Message);
+        }
+
+        try
+        {
+            if (settings.WatchdogEnabled)
+            {
+                using var engine = new FlagWatchdogEngine(DataFolder)
+                {
+                    StrictAllowlist = settings.StrictAllowlist,
+                    SyncNativeFpsCap = settings.SyncNativeFpsCap,
+                    ProfileOverride = FlagProfileOverride.ForceMain
+                };
+
+                FlagSyncResult result = engine.SyncNow("browser launch", 1, settings.SyncNativeFpsCap);
+                notes.Add(result.Success ? "FastFlags: SingleAccountMain (" + result.FlagsWritten + " flags)" : result.Note);
+            }
+        }
+        catch (Exception ex)
+        {
+            notes.Add("FastFlags skipped: " + ex.Message);
+        }
+
+        RobloxLauncher.SetAltGraphicsProfile(false);
+        return string.Join("  ·  ", notes);
+    }
+
+    /// <summary>
+    /// Opens uri with the handler that was registered before this launcher, or the newest
+    /// RobloxPlayerBeta.exe (which handles roblox-player: URIs itself). Never starts this exe.
+    /// </summary>
+    public static bool ForwardToRoblox(string uri, out string note)
+    {
+        try
+        {
+            string? previous = GetPreviousCommand();
+            if (previous != null && TrySplitCommand(previous, uri, out string exe, out string arguments) &&
+                File.Exists(exe) && !string.Equals(Path.GetFullPath(exe), Path.GetFullPath(ExecutablePath), StringComparison.OrdinalIgnoreCase))
+            {
+                Process.Start(new ProcessStartInfo { FileName = exe, Arguments = arguments, UseShellExecute = false })?.Dispose();
+                note = "opened with the previous handler " + exe;
+                return true;
+            }
+
+            string? player = RobloxLauncher.FindRobloxPlayerBetaPath();
+            if (player != null)
+            {
+                Process.Start(new ProcessStartInfo
+                {
+                    FileName = player,
+                    Arguments = "\"" + uri + "\"",
+                    WorkingDirectory = Path.GetDirectoryName(player) ?? string.Empty,
+                    UseShellExecute = false
+                })?.Dispose();
+                note = "opened with " + player;
+                return true;
+            }
+
+            note = "Roblox is not installed. Install it from roblox.com/download, then click Play again.";
+            return false;
+        }
+        catch (Exception ex)
+        {
+            note = "Could not hand the link to Roblox: " + ex.Message;
+            return false;
+        }
+    }
+
+    /// <summary>Splits a shell command template ("C:\x.exe" "%1" or C:\x.exe %1) and fills in %1.</summary>
+    private static bool TrySplitCommand(string command, string uri, out string exe, out string arguments)
+    {
+        command = command.Trim();
+        exe = string.Empty;
+        arguments = string.Empty;
+
+        if (command.StartsWith('"'))
+        {
+            int end = command.IndexOf('"', 1);
+            if (end < 0) return false;
+            exe = command[1..end];
+            arguments = command[(end + 1)..].Trim();
+        }
+        else
+        {
+            int exeEnd = command.IndexOf(".exe", StringComparison.OrdinalIgnoreCase);
+            if (exeEnd < 0) return false;
+            exe = command[..(exeEnd + 4)];
+            arguments = command[(exeEnd + 4)..].Trim();
+        }
+
+        arguments = arguments.Contains("%1", StringComparison.Ordinal)
+            ? arguments.Replace("\"%1\"", "\"" + uri + "\"").Replace("%1", uri)
+            : (arguments + " \"" + uri + "\"").Trim();
+
+        return exe.Length > 0;
+    }
+
+    private static void Log(string line)
+    {
+        try
+        {
+            Directory.CreateDirectory(DataFolder);
+            string path = Path.Combine(DataFolder, LogFileName);
+
+            if (File.Exists(path) && new FileInfo(path).Length > 256 * 1024)
+            {
+                File.Move(path, path + ".old", overwrite: true);
+            }
+
+            // Never log the ticket.
+            File.AppendAllText(path, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + "  " + line + Environment.NewLine,
+                new UTF8Encoding(false));
+        }
+        catch
+        {
+            // Logging is optional.
+        }
+    }
+}
+// === PART 2 OF 2: END ===
