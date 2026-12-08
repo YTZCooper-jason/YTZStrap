@@ -93,6 +93,9 @@ public static class UpdateManager
     /// <summary>v1.5: "YTZStrap-v1.6.exe", the release asset and staged file name for a version.</summary>
     public static string ReleaseExeName(string version) => Path.GetFileNameWithoutExtension(AppBrand.ExeName) + "-v" + version + ".exe";
 
+    /// <summary>v1.6: "YTZStrap-v1.6.Installer.exe", the name published releases use (preferred asset).</summary>
+    public static string ReleaseInstallerName(string version) => Path.GetFileNameWithoutExtension(AppBrand.ExeName) + "-v" + version + ".Installer.exe";
+
     // =====================================================================
     // Repository slug
     // =====================================================================
@@ -249,9 +252,11 @@ public static class UpdateManager
                 if (n == null || !n.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) continue;
                 if (!n.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) continue;
 
-                int rank = string.Equals(n, ReleaseExeName(latestText), StringComparison.OrdinalIgnoreCase) ? 0
-                    : string.Equals(n, AppBrand.ExeName, StringComparison.OrdinalIgnoreCase) ? 1
-                    : 2;
+                // v1.6: YTZStrap-vX.Y.Installer.exe first, then the v1.5 name, then YTZStrap.exe, then any YTZStrap*.exe.
+                int rank = string.Equals(n, ReleaseInstallerName(latestText), StringComparison.OrdinalIgnoreCase) ? 0
+                    : string.Equals(n, ReleaseExeName(latestText), StringComparison.OrdinalIgnoreCase) ? 1
+                    : string.Equals(n, AppBrand.ExeName, StringComparison.OrdinalIgnoreCase) ? 2
+                    : 3;
 
                 if (rank < pickRank)
                 {

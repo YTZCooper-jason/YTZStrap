@@ -1,14 +1,12 @@
 // YTZStrap - Built by YTZ / Cooper_jason. Licensed under GPL-3.0 (see LICENSE).
-using System.Text;
-
 namespace RobloxAccountManager;
 
 /// <summary>
 /// v1.4: Sound Pack Studio presets. Every preset sound is synthesized here (no audio files ship
-/// with the app or are downloaded): short 22.05 kHz 16-bit mono clips, shaped per sound (a soft
-/// thump for footsteps, a rising sweep for jump, a filtered noise burst for a splash ...) in one
-/// of four styles. They are written as standard PCM WAV data under Roblox's own file names;
-/// Roblox's audio engine (FMOD) picks the decoder from the content, not the extension.
+/// with the app or are downloaded): short 44.1 kHz mono clips, shaped per sound (a soft thump for
+/// footsteps, a rising sweep for jump, a filtered noise burst for a splash ...) in one of four
+/// styles. v1.6: they are encoded as real Ogg Vorbis streams (VorbisEncoder), the format of
+/// Roblox's own ouch.ogg, instead of WAV data under Roblox's file names.
 /// The clips go through AssetModManager.TrySetSlot, so the usual SHA-256 backup / restore applies.
 /// </summary>
 public static class SoundPackStudio
@@ -20,10 +18,14 @@ public static class SoundPackStudio
 
     public static readonly IReadOnlyList<string> Presets = new[] { Soft, Retro, GoldChime, Silent };
 
-    private const int SampleRate = 22050;
+    public const int SampleRate = 44100;
 
-    /// <summary>The preset clip for a sound slot as WAV bytes.</summary>
-    public static byte[] Render(string slotId, string preset)
+    /// <summary>The preset clip for a sound slot as an Ogg Vorbis file.</summary>
+    public static byte[] Render(string slotId, string preset) =>
+        VorbisEncoder.EncodeMono(RenderPcm(slotId, preset), SampleRate, AppBrand.Name + " " + preset + " / " + slotId);
+
+    /// <summary>The preset clip as mono samples (-1..1).</summary>
+    public static float[] RenderPcm(string slotId, string preset)
     {
         (double seconds, double f0, double f1, double noise, double attack) shape = slotId switch
         {
@@ -38,10 +40,10 @@ public static class SoundPackStudio
             _ => (0.2, 440, 440, 0.1, 0.005)
         };
 
-        if (preset == Silent) return Wav(new short[(int)(SampleRate * 0.05)]);
+        if (preset == Silent) return new float[(int)(SampleRate * 0.05)];
 
         int count = (int)(SampleRate * shape.seconds);
-        var samples = new short[count];
+        var samples = new float[count];
         // A stable seed (string.GetHashCode changes every run), so a preset is byte-identical each time.
         var random = new Random((slotId + "|" + preset).Aggregate(17, (h, ch) => unchecked(h * 31 + ch)));
         double phase = 0, lowpass = 0;
@@ -72,34 +74,9 @@ public static class SoundPackStudio
 
             if (preset == Retro) mix = Math.Round(mix * 8) / 8; // 4-bit-ish steps
 
-            samples[i] = (short)Math.Clamp(mix * envelope * volume * short.MaxValue, short.MinValue, short.MaxValue);
+            samples[i] = (float)Math.Clamp(mix * envelope * volume, -1.0, 1.0);
         }
 
-        return Wav(samples);
-    }
-
-    private static byte[] Wav(short[] samples)
-    {
-        using var buffer = new MemoryStream();
-        using var w = new BinaryWriter(buffer, Encoding.ASCII);
-        int dataBytes = samples.Length * 2;
-
-        w.Write(Encoding.ASCII.GetBytes("RIFF"));
-        w.Write(36 + dataBytes);
-        w.Write(Encoding.ASCII.GetBytes("WAVE"));
-        w.Write(Encoding.ASCII.GetBytes("fmt "));
-        w.Write(16);
-        w.Write((short)1);              // PCM
-        w.Write((short)1);              // mono
-        w.Write(SampleRate);
-        w.Write(SampleRate * 2);        // byte rate
-        w.Write((short)2);              // block align
-        w.Write((short)16);             // bits per sample
-        w.Write(Encoding.ASCII.GetBytes("data"));
-        w.Write(dataBytes);
-        foreach (short s in samples) w.Write(s);
-
-        w.Flush();
-        return buffer.ToArray();
+        return samples;
     }
 }

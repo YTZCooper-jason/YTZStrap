@@ -120,6 +120,16 @@ public sealed class StrapSettings
     public string HudCorner { get; set; } = "Top Right";
     public string SnipeRegion { get; set; } = "Oceania (AU / Sydney)";
 
+    // v1.6: Smart Server Sniper filters, Clear Hop History, and the What's New dialog.
+    // LastSeenVersion is the InformationalVersion whose "What's New" was dismissed; empty in an
+    // older settings file, which counts as an upgrade from an earlier version.
+    public int SniperMinPlayers { get; set; }
+    public int SniperMaxPlayers { get; set; }
+    public string SniperRegion { get; set; } = SniperFilters.AnyRegion;
+    public bool SniperExcludeVisited { get; set; } = true;
+    public DateTime HopHistoryClearedUtc { get; set; } = DateTime.MinValue;
+    public string LastSeenVersion { get; set; } = string.Empty;
+
     private static readonly JsonSerializerOptions Options = new() { WriteIndented = true };
 
     /// <summary>
@@ -437,6 +447,7 @@ public partial class Form1
             StopYtzPhase8(); // Stops the Anti-AFK loop, releases F8.
             StopYtzPhase9(); // Stops a running Auto-Cycle, unhooks the skybox.
             StopYtzV14();    // v1.4: closes the HUD, releases F9, unhooks the loading screen.
+            StopYtzV16();    // v1.6: unhooks fonts / crosshair, stops routines.
             StopYtzPhase10(); // Puts Roblox window titles/icons back, unhooks the client theme.
             _strapEngine?.Dispose();
             _strapTuner?.Dispose();
@@ -630,6 +641,9 @@ public partial class Form1
         // Phase 8: Server Browser quick filters + Copy Join Link (before the layout snapshot).
         BuildYtzServerFilters();
 
+        // v1.6: Fonts & Crosshair, Squad Routines, sniper filters, packs (after the Quick-Join bar).
+        BuildYtzV16Pages();
+
         foreach (TabPage page in tabMain.TabPages)
         {
             StrapUi.EnableDoubleBuffering(page);
@@ -757,6 +771,7 @@ public partial class Form1
         mods.Pages.Add(("Sky & Cursors", tabStrapSkybox));     // Phase 9
         mods.Pages.Add(("Sound Studio", tabStrapSound));       // v1.4
         mods.Pages.Add(("Loading & Splash", tabStrapLoading)); // v1.4
+        mods.Pages.Add(("Fonts & Crosshair", tabStrapFonts));  // v1.6
 
         var about = new StrapSection("About", AppBrand.WindowTitle +"  ·  " + AppBrand.Credit, "") { PinBottom = true };
         about.Pages.Add(("About", tabStrapAbout));
@@ -838,7 +853,7 @@ public partial class Form1
 
             foreach (TabPage page in new[] { tabStrapEngine, tabStrapPerformance, tabStrapWatchdog, tabStrapAppearance,
                          tabStrapMods, tabStrapAbout, tabStrapUpdates, tabStrapLicense, tabStrapSessions, tabStrapSoloHome,
-                         tabStrapSound, tabStrapLoading })
+                         tabStrapSound, tabStrapLoading, tabStrapFonts })
             {
                 page.AutoScroll = true;
             }
@@ -1600,6 +1615,7 @@ public partial class Form1
         _strapMods.AttachPreLaunchHook(() => _strapEngine?.ResolveActiveProfile(1) ?? FlagProfileKind.SingleAccountMain);
         StartYtzPhase9(dataFolder); // Phase 9: skybox hook (after Mods), favorites, Auto-Cycle, render tuner.
         StartYtzV14(dataFolder);    // v1.4: loading screen hook (after the skybox, before the UI tint), HUD.
+        StartYtzV16(dataFolder);    // v1.6: fonts + crosshair hooks (before the UI tint), routines.
         StartYtzPhase10(dataFolder); // Phase 10: Roblox UI tint hook (after the skybox), window branding.
         _processes.AllClientsClosed += StrapAllClientsClosed;
         if (StartupOptions.LayoutAuditFolder == null) EnsureStrapProtocolRegistration(quiet: true);
@@ -1869,6 +1885,7 @@ public partial class Form1
         RefreshYtzPhase6Page(page);
         RefreshYtzPhase9Page(page);
         RefreshYtzV14Page(page); // v1.4
+        RefreshYtzV16Page(page); // v1.6
         if (page == tabStrapAppearance) RefreshYtzClientThemeStatus(); // Phase 10
     }
     // === PART 3 OF 5: END ===
@@ -3202,7 +3219,7 @@ public partial class Form1
             "•  Phase 8: Anti-AFK loop (F8), webhook alerts, server filters, tray actions, privacy.\n" +
             "•  Phase 9: skyboxes, cursor && sound slots, render tuner, Auto-Cycle, client health, pins.\n" +
             "•  Phase 10: 10 color designs, Roblox logo && UI tint, branded Roblox windows.\n" +
-            "•  v1.2–v1.5: gold icons, installer, HUD, Sound Studio, opt-in update banner.",
+            "•  v1.2–v1.6: installer, HUD, Sound Studio, fonts, crosshair, routines, .ytzpack.",
             16, 46, 438, muted: true, StrapFonts.Small, height: 236);
 
         // ---- Phase 4: Config Backup ----

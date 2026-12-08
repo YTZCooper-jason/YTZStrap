@@ -558,7 +558,7 @@ public sealed class SkyboxManager : IDisposable
 
                 try
                 {
-                    bytes = BuildFaceBytes(preset, face, targetIsDds, width, height, mips);
+                    bytes = BuildFaceBytes(preset, face, targetIsDds, width, height, mips, targetIsDds ? vanillaInfo.FourCC : null);
 
                     // DDS reserved block (writer tags such as "NVTT"): the vanilla bytes, so the
                     // replacement's header is byte-identical to the file Roblox ships.
@@ -567,6 +567,11 @@ public sealed class SkyboxManager : IDisposable
                     {
                         Buffer.BlockCopy(vanillaSample, 32, bytes, 32, 44);
                     }
+
+                    // v1.6: every face must have exactly the shape the client expects (format,
+                    // dimensions, mip chain and so the same byte size); otherwise it is not written.
+                    string? shapeError = CheckFaceShape(bytes, vanillaSample, targetIsDds, width, height, mips);
+                    if (shapeError != null) throw new InvalidDataException(shapeError);
                 }
                 catch (Exception ex)
                 {
@@ -624,9 +629,26 @@ public sealed class SkyboxManager : IDisposable
         }
     }
 
-    private byte[] BuildFaceBytes(string preset, string face, bool targetIsDds, int width, int height, int mips)
+    /// <summary>v1.6: null when a face matches the vanilla face's format, size and mip layout.</summary>
+    private static string? CheckFaceShape(byte[] bytes, byte[] vanilla, bool targetIsDds, int width, int height, int mips)
     {
-        // An imported DDS/TEX face of exactly the vanilla shape is used byte for byte.
+        if (!targetIsDds) return DdsCodec.IsPng(bytes) ? null : "the face is not a PNG like the vanilla sky";
+        if (!DdsCodec.TryReadInfo(bytes, out DdsInfo face) || !DdsCodec.TryReadInfo(vanilla, out DdsInfo want))
+        {
+            return "the face is not a readable DDS";
+        }
+
+        if (face.Width != width || face.Height != height) return "the face is " + face.Width + "x" + face.Height + ", the client expects " + width + "x" + height;
+        if (face.MipCount != mips) return "the face has " + face.MipCount + " mip level(s), the client expects " + mips;
+        if (!string.Equals(face.FourCC, want.FourCC, StringComparison.Ordinal)) return "the face is " + face.FourCC + ", the client expects " + want.FourCC;
+        if (bytes.Length != vanilla.Length) return "the face is " + bytes.Length + " bytes, the client's are " + vanilla.Length;
+        return null;
+    }
+
+    private byte[] BuildFaceBytes(string preset, string face, bool targetIsDds, int width, int height, int mips, string? fourCC = null)
+    {
+        // An imported DDS/TEX face of exactly the vanilla shape (format, size, mips) is used byte
+        // for byte; anything else is decoded and re-encoded as DXT1 in the client's exact layout.
         if (!IsBuiltIn(preset))
         {
             Dictionary<string, string> faces = FindPackFaces(Path.Combine(PacksFolder, preset));
@@ -634,7 +656,7 @@ public sealed class SkyboxManager : IDisposable
 
             byte[] raw = File.ReadAllBytes(source);
             if (targetIsDds && DdsCodec.TryReadInfo(raw, out DdsInfo info) && info.Width == width && info.Height == height &&
-                info.FourCC is "DXT1" or "DXT3" or "DXT5")
+                info.MipCount == mips && string.Equals(info.FourCC, fourCC ?? "DXT1", StringComparison.Ordinal))
             {
                 return raw;
             }
@@ -819,8 +841,32 @@ public sealed class SkyboxManager : IDisposable
         if (string.IsNullOrEmpty(versionFolder)) return false;
 
         versionHash = Path.GetFileName(versionFolder);
-        skyFolder = Path.Combine(versionFolder, "PlatformContent", "pc", "textures", "sky");
-        if (!Directory.Exists(skyFolder)) return false;
+
+        // v1.6: both places a client can keep the default sky faces are inspected. Current clients
+        // ship them in PlatformContent\pc\textures\sky\ (content\sky\ only holds the sun, moon and
+        // clouds); content\sky\ is used when a client keeps all six sky512 faces there instead.
+        string platformSky = Path.Combine(versionFolder, "PlatformContent", "pc", "textures", "sky");
+        string contentSky = Path.Combine(versionFolder, "content", "sky");
+        Dictionary<string, string> platformFaces = FindSkyFaces(platformSky);
+        Dictionary<string, string> contentFaces = FindSkyFaces(contentSky);
+
+        if (platformFaces.Count < Faces.Count && contentFaces.Count == Faces.Count)
+        {
+            skyFolder = contentSky;
+            targets = contentFaces;
+            return true;
+        }
+
+        skyFolder = platformSky;
+        targets = platformFaces;
+        return Directory.Exists(platformSky) || Directory.Exists(contentSky);
+    }
+
+    /// <summary>The sky512_{bk,dn,ft,lf,rt,up} faces in one folder (face -> path; .tex preferred).</summary>
+    private static Dictionary<string, string> FindSkyFaces(string skyFolder)
+    {
+        var targets = new Dictionary<string, string>();
+        if (!Directory.Exists(skyFolder)) return targets;
 
         foreach (string file in Directory.EnumerateFiles(skyFolder, "sky512_*"))
         {
@@ -837,7 +883,7 @@ public sealed class SkyboxManager : IDisposable
             }
         }
 
-        return true;
+        return targets;
     }
 
     private string ManifestPath(string versionHash) => Path.Combine(BackupRoot, versionHash, ManifestFileName);

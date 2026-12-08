@@ -328,13 +328,14 @@ public partial class Form1
     {
         LoadingScreenManager? loading = _ytzLoading;
         if (loading == null || _ytzLoadingBusy) return;
+        if (!await EnsureYtzRobloxClosedAsync(preset == LoadingScreenManager.VanillaPreset ? "Restore Loading Screen" : "Apply Loading Screen")) return; // v1.6
 
         _ytzLoadingBusy = true;
         lblYtzLoading.Text = (preset == LoadingScreenManager.VanillaPreset ? "Restoring" : "Applying " + preset) + "…";
 
         try
         {
-            LoadingApplyResult result = await Task.Run(() => loading.Apply(preset));
+            LoadingApplyResult result = await RunYtzWithLockRetryAsync(() => loading.Apply(preset), r => r.Locked);
             if (preset == LoadingScreenManager.VanillaPreset) cmbYtzLoading.SelectedItem = LoadingScreenManager.VanillaPreset;
 
             // The Roblox UI tint takes the vanilla textures back (and re-tints them) when they are released.
@@ -469,7 +470,7 @@ public partial class Form1
         }
 
         lblYtzSoundNote = AddStrapLabel(card,
-            "Every original is backed up with SHA-256 before the first replacement; Restore puts the verified original back. Your own files: Ogg Vorbis, MP3 or WAV.",
+            "Every original is backed up with SHA-256 before the first replacement; Restore puts the verified original back. Presets are real Ogg Vorbis; your own .ogg (Vorbis), MP3 or WAV files work in every slot.",
             16, y + 6, 920, muted: true, StrapFonts.Small, height: 40);
         lblYtzSoundNote.Tag = "dynamic";
 
@@ -495,7 +496,7 @@ public partial class Form1
         _strapTips?.SetToolTip(all, "Gives every sound the chosen preset (Soft, Retro 8-bit, Gold Chime or Silent), then applies it.");
         _strapTips?.SetToolTip(restoreAll, "Empties every sound slot and puts Roblox's verified original sounds back.");
         _strapTips?.SetToolTip(cmbYtzSoundPack,
-            "The presets are made by " + AppBrand.Name + " (no downloads): short WAV clips shaped for each sound. Roblox reads a sound by its content, so a WAV works under Roblox's .ogg / .mp3 names.");
+            "The presets are made by " + AppBrand.Name + " (no downloads): short clips shaped for each sound, encoded as real Ogg Vorbis, the same format as Roblox's own ouch.ogg.");
     }
 
     private void SetYtzSoundNote(string text, Color color)
@@ -511,7 +512,7 @@ public partial class Form1
 
         int done = 0;
         string? error = null;
-        string temp = Path.Combine(Path.GetTempPath(), "ytzstrap-sound-preset.wav");
+        string temp = Path.Combine(Path.GetTempPath(), "ytzstrap-sound-preset.ogg");
 
         foreach (string id in ids)
         {
@@ -808,34 +809,42 @@ public partial class Form1
         string what = kind switch { YtzHopKind.NewServer => "Hop", YtzHopKind.Smallest => "Smallest server", _ => "Region Sniper" };
         lblStatus.Text = what + ": reading the server list of place " + placeId + "…";
 
+        // v1.6: the Smart Server Sniper filters apply to every kind. A preferred region turns a
+        // Hop into a region snipe (the region can only be told by probing server addresses).
+        SniperFilters filters = YtzSniperFilters;
+        HashSet<string> avoid = ServerHopper.RecentServers(_ytzHistory, placeId);
+        bool explicitSnipe = kind == YtzHopKind.Snipe;
+        if (kind == YtzHopKind.NewServer && filters.SnipeRegion != null) kind = YtzHopKind.Snipe;
+
         try
         {
             switch (kind)
             {
                 case YtzHopKind.NewServer:
                 {
-                    HashSet<string> avoid = ServerHopper.RecentServers(_ytzHistory, placeId);
-                    HopPick? pick = await ServerHopper.FindNewServerAsync(placeId, avoid, currentJob, _launchCts.Token);
-                    if (pick == null) lblStatus.Text = "Hop: no public server with room was found.";
+                    HopPick? pick = await ServerHopper.FindNewServerAsync(placeId, avoid, currentJob, _launchCts.Token, filters);
+                    if (pick == null) lblStatus.Text = "Hop: no public server matches (" + filters.Describe() + ").";
                     return pick;
                 }
 
                 case YtzHopKind.Smallest:
                 {
-                    HopPick? pick = await ServerHopper.FindSmallestAsync(placeId, currentJob, _launchCts.Token);
-                    if (pick == null) lblStatus.Text = "Smallest server: no public server with room was found.";
+                    HopPick? pick = await ServerHopper.FindSmallestAsync(placeId, currentJob, _launchCts.Token, filters, avoid);
+                    if (pick == null) lblStatus.Text = "Smallest server: no public server matches (" + filters.Describe() + ").";
                     return pick;
                 }
 
                 default:
                 {
-                    SnipeRegion region = ServerHopper.FindRegion(_strapSettings.SnipeRegion) ?? ServerHopper.Regions[0];
+                    // Snipe uses the region picked next to it; a filtered Hop uses the preferred region.
+                    SnipeRegion region = (explicitSnipe ? ServerHopper.FindRegion(_strapSettings.SnipeRegion) : filters.SnipeRegion)
+                                         ?? ServerHopper.Regions[0];
                     ServerRegionResolver? resolver = _strapServerTracker?.Regions;
                     if (resolver == null) return null;
 
                     string cookie = StorageManager.DecryptToken(account.EncryptedCookie);
                     var progress = new Progress<string>(text => lblStatus.Text = "Region Sniper: " + text);
-                    (HopPick? pick, string note) = await ServerHopper.SnipeRegionAsync(cookie, placeId, region, resolver, currentJob, progress, _launchCts.Token);
+                    (HopPick? pick, string note) = await ServerHopper.SnipeRegionAsync(cookie, placeId, region, resolver, currentJob, progress, _launchCts.Token, filters, avoid);
                     lblStatus.Text = "Region Sniper: " + note;
                     return pick;
                 }
@@ -903,6 +912,9 @@ public partial class Form1
         }
 
         menu.Items.Add(snipe);
+        menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add("Sniper Filters…", null, (_, _) => ShowYtzSniperFilters()); // v1.6
+        menu.Items.Add("Clear Hop History", null, (_, _) => ClearYtzHopHistory());  // v1.6
         menu.Opening += (_, _) => ThemeManager.ApplyMenuTheme(menu, ThemeManager.IsDark);
         button.Click += (_, _) => menu.Show(button, new Point(0, button.Height));
 

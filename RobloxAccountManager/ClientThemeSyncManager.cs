@@ -1,4 +1,4 @@
-﻿using System.Drawing.Imaging;
+using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
@@ -433,6 +433,9 @@ public sealed class ClientThemeSyncManager : IDisposable
         // v1.4: a custom loading screen owns its two textures (LoadingScreenManager).
         if (LoadingScreenManager.OwnsTarget(_dataFolder, rel)) return true;
 
+        // v1.6: a custom crosshair owns the mouse-lock (and optionally arrow) cursor textures.
+        if (CrosshairDesigner.OwnsTarget(_dataFolder, rel)) return true;
+
         if (_mods == null) return false;
 
         string prefix = ContentRoot + Path.DirectorySeparatorChar;
@@ -652,6 +655,15 @@ public sealed class ClientThemeSyncManager : IDisposable
 
             if (backedUp) SaveManifest(manifestPath, manifest);
 
+            // 2b. v1.6: vanilla first. Every file this copy tinted before is put back to its verified
+            //     original (BuilderIcons fonts included) before the new design is written, so an
+            //     earlier theme can never stay behind or be tinted again on top. A file that already
+            //     holds exactly the new design is left alone.
+            var newHashes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach ((string rel, byte[] bytes) in pending) newHashes[rel] = Convert.ToHexString(SHA256.HashData(bytes));
+            int resetLocked = RestoreTintedToVanilla(manifest, versionFolder, backupFolder, newHashes, ref failed, ref firstError);
+            locked += resetLocked;
+
             // 3. Write the tinted files.
             int tintedCount = 0, unchanged = 0;
             foreach ((string rel, byte[] bytes) in pending)
@@ -835,6 +847,121 @@ public sealed class ClientThemeSyncManager : IDisposable
         Done,
         Locked,
         Failed
+    }
+
+    /// <summary>
+    /// v1.6: puts each recorded file back to its SHA-256 verified original, keeping the backup.
+    /// Files that already hold keep[rel] are skipped. Returns how many were locked.
+    /// </summary>
+    private int RestoreTintedToVanilla(ModManifest manifest, string versionFolder, string backupFolder,
+        IReadOnlyDictionary<string, string> keep, ref int failed, ref string? firstError)
+    {
+        int locked = 0;
+        foreach ((string rel, ModManifestEntry entry) in manifest.Entries.ToList())
+        {
+            if (IsOwnedByMods(rel)) continue;
+            string target = Path.Combine(versionFolder, rel);
+            string backup = Path.Combine(backupFolder, FilesFolderName, rel);
+
+            try
+            {
+                string? current = File.Exists(target) ? AssetModManager.HashFile(target) : null;
+                if (current != null && (string.Equals(current, entry.OriginalSha256, StringComparison.Ordinal) ||
+                                        (keep.TryGetValue(rel, out string? wanted) && string.Equals(current, wanted, StringComparison.Ordinal))))
+                {
+                    continue;
+                }
+
+                if (!File.Exists(backup) || !string.Equals(AssetModManager.HashFile(backup), entry.OriginalSha256, StringComparison.Ordinal))
+                {
+                    failed++;
+                    firstError ??= "the backup of " + rel + " is missing or failed its SHA-256 check (reinstall Roblox to repair it)";
+                    continue;
+                }
+
+                Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+                File.Copy(backup, target, overwrite: true);
+                if (!string.Equals(AssetModManager.HashFile(target), entry.OriginalSha256, StringComparison.Ordinal))
+                {
+                    failed++;
+                    firstError ??= rel + " did not verify after the vanilla reset";
+                }
+            }
+            catch (IOException ex) when (IsSharingViolation(ex))
+            {
+                locked++;
+            }
+            catch (Exception ex)
+            {
+                failed++;
+                firstError ??= rel + ": " + ex.Message;
+            }
+        }
+
+        return locked;
+    }
+
+    /// <summary>
+    /// v1.6 "Repair / Reset Theme Cache": re-verifies every backup against its SHA-256, resets each
+    /// tinted file to the verified original, forgets the cached design and file counts, then
+    /// rebuilds the active color from vanilla (or leaves Roblox vanilla while sync is off).
+    /// </summary>
+    public ClientThemeResult RepairThemeCache()
+    {
+        int verified = 0, bad = 0, failed = 0, locked;
+        string? firstError = null;
+
+        if (!Monitor.TryEnter(_lock, Timeout.Infinite))
+        {
+            return new ClientThemeResult(false, 0, 0, 0, 0, 0, "Repair skipped: another theme operation is running.");
+        }
+
+        try
+        {
+            if (!TryLocate(out string versionHash, out string versionFolder))
+            {
+                return Finish(new ClientThemeResult(false, 0, 0, 0, 0, 0, "Repair: no Roblox version folder was found."));
+            }
+
+            string backupFolder = Path.Combine(BackupRoot, versionHash);
+            string manifestPath = ManifestPath(versionHash);
+            ModManifest manifest = LoadManifest(manifestPath, versionHash);
+
+            foreach ((string rel, ModManifestEntry entry) in manifest.Entries)
+            {
+                string backup = Path.Combine(backupFolder, FilesFolderName, rel);
+                if (File.Exists(backup) && string.Equals(AssetModManager.HashFile(backup), entry.OriginalSha256, StringComparison.Ordinal)) verified++;
+                else bad++;
+            }
+
+            locked = RestoreTintedToVanilla(manifest, versionFolder, backupFolder, new Dictionary<string, string>(), ref failed, ref firstError);
+
+            manifest.AppliedSignature = null; // forces a full rebuild
+            manifest.UpdatedUtc = DateTime.UtcNow;
+            if (manifest.Entries.Count > 0) SaveManifest(manifestPath, manifest);
+            lock (_countCacheLock) _targetCountCache = null;
+        }
+        catch (Exception ex)
+        {
+            return Finish(new ClientThemeResult(false, 0, 0, 0, 0, 1, "Repair failed: " + ex.Message));
+        }
+        finally
+        {
+            Monitor.Exit(_lock);
+        }
+
+        string head = "Theme cache repaired: " + verified + " backup(s) SHA-256 verified" +
+                      (bad > 0 ? ", " + bad + " bad (reinstall Roblox to repair them)" : string.Empty) +
+                      (locked > 0 ? ", " + locked + " in use" : string.Empty) + ". ";
+        if (locked > 0 || failed > 0)
+        {
+            return Finish(new ClientThemeResult(false, 0, 0, 0, locked, failed + bad, head + (firstError ?? "Close Roblox and try again.")));
+        }
+
+        ClientThemeResult rebuilt = Enabled
+            ? ApplyCore("repair / reset theme cache", Timeout.Infinite, force: true, verifyHashes: true)
+            : RestoreCore("repair / reset theme cache (sync off)", Timeout.Infinite);
+        return rebuilt with { Success = rebuilt.Success && bad == 0, Failed = rebuilt.Failed + bad, Note = head + rebuilt.Note };
     }
 
     private static Outcome RestoreEntry(string rel, ModManifestEntry entry, string versionFolder, string backupFolder, out string? error)

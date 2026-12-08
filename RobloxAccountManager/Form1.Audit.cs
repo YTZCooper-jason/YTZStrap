@@ -89,6 +89,9 @@ public partial class Form1
             // the installer (demo data; nothing is downloaded or installed).
             problems += await AuditYtzV15WindowsAsync(folder, report);
 
+            // v1.6: the Sniper Filters, Squad Routines and What's New dialogs (nothing is saved).
+            problems += await AuditYtzV16WindowsAsync(folder, report);
+
             // Read only: what the Roblox UI tint would cover on this PC (nothing is written).
             if (_ytzClientTheme != null)
             {
@@ -156,6 +159,40 @@ public partial class Form1
         }
     }
 
+    private async Task<int> AuditYtzV16WindowsAsync(string folder, StringBuilder report)
+    {
+        int problems = 0;
+        report.AppendLine();
+        report.AppendLine("v1.6 dialogs (demo data; nothing is saved):");
+
+        async Task<int> Check(Form form, string name)
+        {
+            try
+            {
+                form.StartPosition = FormStartPosition.CenterScreen;
+                form.Show(this);
+                await Task.Delay(500);
+                return AuditYtzWindow(form, name, folder, report);
+            }
+            catch (Exception ex)
+            {
+                report.AppendLine("FAIL  " + name + ": " + ex.Message);
+                return 1;
+            }
+            finally
+            {
+                form.Close();
+                form.Dispose();
+            }
+        }
+
+        var filters = new SniperFilters(8, 30, SniperFilters.RegionChoices.Count > 1 ? SniperFilters.RegionChoices[1].Name : SniperFilters.AnyRegion, true);
+        problems += await Check(new SniperFiltersDialog(filters, () => { }), "Window - Sniper Filters");
+        problems += await Check(new SquadRoutinesDialog(SquadRoutineManager.Templates(), new[] { "Farm", "Main" }, DescribeYtzRoutineGroup), "Window - Squad Routines");
+        problems += await Check(new WhatsNewDialog(AppBrand.Version), "Window - What's New");
+        return problems;
+    }
+
     private async Task<int> AuditYtzV15WindowsAsync(string folder, StringBuilder report)
     {
         int problems = 0;
@@ -170,7 +207,7 @@ public partial class Form1
                 "## What's new\n- **Faster launches** with the new bootstrapper cache\n- Gold update banner and a [progress window](https://example.invalid)\n" +
                 "  - nested detail line\n\n## Fixes\n* Cut-off labels on the Launcher page\n* `ClientAppSettings.json` is restored on uninstall\n\n---\nThanks for using YTZStrap!",
                 UpdateManager.ReleasesPageUrl(UpdateManager.DefaultGitHubRepo), DateTimeOffset.Now,
-                UpdateManager.ReleaseExeName(NextVersionHint()), "https://github.com/" + UpdateManager.DefaultGitHubRepo + "/releases/download/demo.exe",
+                UpdateManager.ReleaseInstallerName(NextVersionHint()), "https://github.com/" + UpdateManager.DefaultGitHubRepo + "/releases/download/demo.exe",
                 50_331_648, null, "demo");
 
             Size sizeBefore = Size;

@@ -1505,3 +1505,157 @@ public static class StrapBadges
             TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
     }
 }
+
+/// <summary>
+/// v1.6: a painted dark slider (accent fill, round thumb) for the crosshair designer: the stock
+/// TrackBar cannot be themed. Mouse drag, click-to-jump, wheel and arrow keys change Value.
+/// </summary>
+public sealed class StrapSlider : StrapControlBase
+{
+    private int _minimum;
+    private int _maximum = 100;
+    private int _value;
+    private bool _drag;
+
+    public StrapSlider()
+    {
+        Size = new Size(160, 24);
+        Cursor = Cursors.Hand;
+        SetStyle(ControlStyles.Selectable, true);
+        TabStop = true;
+    }
+
+    public event EventHandler? ValueChanged;
+
+    [DefaultValue(0)]
+    public int Minimum { get => _minimum; set { _minimum = value; Value = _value; Invalidate(); } }
+
+    [DefaultValue(100)]
+    public int Maximum { get => _maximum; set { _maximum = Math.Max(_minimum, value); Value = _value; Invalidate(); } }
+
+    [DefaultValue(0)]
+    public int Value
+    {
+        get => _value;
+        set
+        {
+            int v = Math.Clamp(value, _minimum, _maximum);
+            if (v == _value) return;
+            _value = v;
+            Invalidate();
+            ValueChanged?.Invoke(this, EventArgs.Empty);
+        }
+    }
+
+    private float TrackLeft => S(8);
+    private float TrackRight => Width - S(8);
+
+    private void SetFromX(int x)
+    {
+        float t = Math.Clamp((x - TrackLeft) / Math.Max(1f, TrackRight - TrackLeft), 0f, 1f);
+        Value = _minimum + (int)Math.Round(t * (_maximum - _minimum));
+    }
+
+    protected override void OnMouseDown(MouseEventArgs e)
+    {
+        Focus();
+        if (e.Button == MouseButtons.Left) { _drag = true; SetFromX(e.X); }
+        base.OnMouseDown(e);
+    }
+
+    protected override void OnMouseMove(MouseEventArgs e) { if (_drag) SetFromX(e.X); base.OnMouseMove(e); }
+    protected override void OnMouseUp(MouseEventArgs e) { _drag = false; base.OnMouseUp(e); }
+    protected override void OnMouseWheel(MouseEventArgs e) { Value += Math.Sign(e.Delta); base.OnMouseWheel(e); }
+    protected override bool IsInputKey(Keys keyData) => keyData is Keys.Left or Keys.Right or Keys.Up or Keys.Down || base.IsInputKey(keyData);
+
+    protected override void OnKeyDown(KeyEventArgs e)
+    {
+        if (e.KeyCode is Keys.Left or Keys.Down) Value--;
+        else if (e.KeyCode is Keys.Right or Keys.Up) Value++;
+        base.OnKeyDown(e);
+    }
+
+    protected override void OnGotFocus(EventArgs e) { Invalidate(); base.OnGotFocus(e); }
+    protected override void OnLostFocus(EventArgs e) { Invalidate(); base.OnLostFocus(e); }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        Graphics g = e.Graphics;
+        g.Clear(ParentBack);
+        StrapUi.HighQuality(g);
+
+        float cy = Height / 2f;
+        float h = Math.Max(3f, S(4));
+        float t = _maximum == _minimum ? 0 : (float)(_value - _minimum) / (_maximum - _minimum);
+        float x = TrackLeft + t * (TrackRight - TrackLeft);
+
+        using (GraphicsPath track = StrapUi.RoundedRect(new RectangleF(TrackLeft, cy - h / 2, TrackRight - TrackLeft, h), h / 2))
+        using (var back = new SolidBrush(StrapPalette.Border))
+        {
+            g.FillPath(back, track);
+        }
+
+        if (x > TrackLeft + 0.5f)
+        {
+            using GraphicsPath fill = StrapUi.RoundedRect(new RectangleF(TrackLeft, cy - h / 2, x - TrackLeft, h), h / 2);
+            using var accent = new SolidBrush(Enabled ? StrapPalette.Accent : StrapPalette.Muted);
+            g.FillPath(accent, fill);
+        }
+
+        float r = S(7);
+        using (var thumb = new SolidBrush(Enabled ? StrapPalette.Text : StrapPalette.Muted)) g.FillEllipse(thumb, x - r, cy - r, r * 2, r * 2);
+        using (var rim = new Pen(Focused ? StrapPalette.Accent : StrapPalette.Border, Focused ? S(2) : 1f)) g.DrawEllipse(rim, x - r, cy - r, r * 2, r * 2);
+    }
+}
+
+/// <summary>
+/// v1.6: a row of small read-only status pills (Account Status snapshot on Solo Home). Pills that
+/// do not fit are left out, never clipped.
+/// </summary>
+public sealed class StrapPillRow : StrapControlBase
+{
+    private readonly List<(string Text, Color Color)> _pills = new();
+
+    public StrapPillRow()
+    {
+        Size = new Size(300, 24);
+    }
+
+    public void SetPills(IEnumerable<(string Text, Color Color)> pills)
+    {
+        _pills.Clear();
+        _pills.AddRange(pills);
+        Invalidate();
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        Graphics g = e.Graphics;
+        Color back = ParentBack;
+        g.Clear(back);
+        StrapUi.HighQuality(g);
+
+        float x = 0;
+        int h = Math.Min(Height - 2, S(22));
+        float y = (Height - h) / 2f;
+        foreach ((string text, Color color) in _pills)
+        {
+            Size size = TextRenderer.MeasureText(g, text, StrapFonts.Pill, Size.Empty, TextFormatFlags.NoPadding | TextFormatFlags.SingleLine);
+            float w = size.Width + S(16);
+            if (x + w > Width) break;
+
+            var rect = new RectangleF(x, y, w, h);
+            using (GraphicsPath path = StrapUi.RoundedRect(rect, h / 2f))
+            using (var fill = new SolidBrush(StrapPalette.Blend(back, color, 0.20f)))
+            using (var pen = new Pen(StrapPalette.Blend(back, color, 0.55f), 1))
+            {
+                g.FillPath(fill, path);
+                g.DrawPath(pen, path);
+            }
+
+            TextRenderer.DrawText(g, text, StrapFonts.Pill, Rectangle.Round(rect), color,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
+            x += w + S(6);
+        }
+    }
+}

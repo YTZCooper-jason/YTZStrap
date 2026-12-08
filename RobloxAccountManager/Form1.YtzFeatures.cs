@@ -1,4 +1,4 @@
-﻿using System.Diagnostics;
+using System.Diagnostics;
 using System.Drawing.Drawing2D;
 using System.Globalization;
 
@@ -205,10 +205,16 @@ public partial class Form1
 
         btnYtzJoinGroup.SetBounds(bounds.Width - pad - S(128), by, S(128), buttonHeight);
         btnYtzJoinSelected.SetBounds(btnYtzJoinGroup.Left - S(8) - S(136), by, S(136), buttonHeight);
+        int leftOfButtons = btnYtzJoinSelected.Left;
+        if (btnYtzLauncherRoutines != null) // v1.6: Squad Routines
+        {
+            btnYtzLauncherRoutines.SetBounds(btnYtzJoinSelected.Left - S(8) - S(116), by, S(116), buttonHeight);
+            leftOfButtons = btnYtzLauncherRoutines.Left;
+        }
 
         // Wide enough for the longest state ("NOT RECOGNISED" / "SHARE FAILED").
         int pillSlot = TextRenderer.MeasureText("NOT RECOGNISED", StrapFonts.Pill).Width + S(34);
-        int pillLeft = btnYtzJoinSelected.Left - gap - pillSlot;
+        int pillLeft = leftOfButtons - gap - pillSlot;
         pillYtzQuickJoin.Location = new Point(pillLeft, (h - pillYtzQuickJoin.Height) / 2);
 
         int boxLeft = lblYtzQuickJoin.Right + gap;
@@ -983,7 +989,8 @@ public partial class Form1
             TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
 
         int textLeft = bounds.Left + 10 + dot + 8;
-        var textBounds = new Rectangle(textLeft, bounds.Top, Math.Max(0, pill.Left - textLeft - 6), bounds.Height);
+        int textRight = DrawYtzAccountStatusPills(g, account, back, bounds, pill.Left - 2, textLeft); // v1.6: status pills
+        var textBounds = new Rectangle(textLeft, bounds.Top, Math.Max(0, textRight - textLeft - 6), bounds.Height);
         Color textColor = expired ? StrapPalette.Coral : selected ? Color.White : StrapPalette.Text;
         Font font = account.IsMain ? StrapFonts.BodySemibold : (e.Font ?? lstAccounts.Font);
 

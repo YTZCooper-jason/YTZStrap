@@ -1,4 +1,4 @@
-﻿namespace RobloxAccountManager;
+namespace RobloxAccountManager;
 
 /// <summary>
 /// Phase 10 / v1.1 (YTZStrap): the brand's live parts. 100% disk / Win32 based: nothing here
@@ -39,7 +39,7 @@ public partial class Form1
         // v1.1: "Roblox Client Color Sync": window branding, the in-game tint, a live status badge,
         // a Before → After preview of Roblox's own Tilt logo and TopBar icons, and the two actions.
         StrapCard card = NewStrapCard(page, "Roblox Client Color Sync",
-            "Your color inside Roblox, plus the YTZStrap window name", YtzScaled(design));
+            "Your color in Roblox + window names", YtzScaled(design)); // v1.6: short, the header holds Repair
         const int top = 58;
 
         chkYtzBrandWindow = AddStrapCheck(card, "Name Roblox windows " + AppBrand.Name, 16, top, 438);
@@ -72,6 +72,13 @@ public partial class Form1
         lblYtzClientTheme = AddStrapLabel(card, "--", 16, top + 122, 438, muted: true, StrapFonts.Small);
         lblYtzClientTheme.Tag = "dynamic";
         lblYtzClientTheme.AutoEllipsis = true;
+
+        // v1.6: Repair / Reset Theme Cache, in the card header (like Solo Home's Beginner Presets).
+        btnYtzThemeRepair = AddStrapButton(card, "Repair / Reset Theme Cache", 246, 12, 208, StrapButton.ButtonKind.Secondary);
+        btnYtzThemeRepair.Click += async (_, _) => await RunYtzThemeRepairAsync();
+        _strapTips?.SetToolTip(btnYtzThemeRepair,
+            "Re-checks every original in ModsBackup\\client_theme\\ against its SHA-256, puts all of Roblox's UI files (and the BuilderIcons fonts) back to vanilla, " +
+            "then rebuilds your current color from those originals. Use it when Roblox shows an old color or colors look doubled.");
 
         // Before → After: Roblox's real Tilt logo and TopBar icons, tinted in memory (read only).
         _ytzThemePreview = new YtzThemePreview { Location = new Point(S(16), S(top + 144)), Size = new Size(S(438), S(62)) };
@@ -110,6 +117,8 @@ public partial class Form1
 
         btnYtzThemeApply.Click += async (_, _) =>
         {
+            if (_ytzThemeBusy || !await EnsureYtzRobloxClosedAsync("Apply Color to Roblox")) return; // v1.6
+
             // Apply also turns Sync on, otherwise the next launch would put vanilla back.
             if (!chkYtzClientTheme.Checked)
             {
@@ -133,6 +142,8 @@ public partial class Form1
                 await RunYtzOrphanFixAsync();
                 return;
             }
+
+            if (_ytzThemeBusy || !await EnsureYtzRobloxClosedAsync("Restore Vanilla Roblox UI")) return; // v1.6
 
             // Restore also turns Sync off, otherwise the next launch would tint again.
             if (chkYtzClientTheme.Checked)
@@ -223,7 +234,8 @@ public partial class Form1
 
         try
         {
-            ClientThemeResult result = await Task.Run(() => action == YtzThemeAction.Apply ? theme.ApplyNow() : theme.RestoreVanilla());
+            ClientThemeResult result = await RunYtzWithLockRetryAsync(
+                () => action == YtzThemeAction.Apply ? theme.ApplyNow() : theme.RestoreVanilla(), r => r.Locked); // v1.6: retry on lock
 
             // v1.1: a running game keeps the pictures it loaded at start, so say so plainly.
             bool running = System.Diagnostics.Process.GetProcessesByName("RobloxPlayerBeta").Length > 0;

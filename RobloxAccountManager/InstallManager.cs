@@ -692,6 +692,23 @@ public static class InstallManager
         var lines = new List<string>();
         int problems = 0;
 
+        // v1.6: the font swapper (ModsBackup\fonts\) and the crosshair (ModsBackup\crosshair\), first:
+        // the crosshair's vanilla copy may be the tint's original, so it goes back before the tint.
+        foreach ((string sub, string label) in new[] { (CrosshairDesigner.BackupSub, "Crosshair"), (FontModManager.BackupSub, "Fonts") })
+        {
+            try
+            {
+                DiskSwapResult result = DiskSwapManager.RestoreFolder(dataFolder, sub, label, "uninstall");
+                problems += result.Locked + (result.Success ? 0 : 1);
+                lines.Add(result.Note);
+            }
+            catch (Exception ex)
+            {
+                problems++;
+                lines.Add(label + ": " + ex.Message);
+            }
+        }
+
         // v1.4: the custom loading screen (its own SHA-256 verified originals). The Sound Pack
         // Studio slots are part of the Mods restore below.
         try

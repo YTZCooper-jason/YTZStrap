@@ -121,7 +121,7 @@ public sealed class UpdateProgressForm : StrapDialogBase
         _review.Controls.Add(notesFrame);
         RenderReleaseNotes(notes, release?.ReleaseNotes ?? staged?.ReleaseNotes);
 
-        string asset = release?.AssetName ?? UpdateManager.ReleaseExeName(_version);
+        string asset = release?.AssetName ?? UpdateManager.ReleaseInstallerName(_version);
         string verify = string.IsNullOrEmpty(release?.AssetSha256) ? "SHA-256 computed and size checked" : "SHA-256 published by GitHub";
         AddTo(_review, asset + "  ·  " + FormatMb(release?.AssetSize ?? 0) + "  ·  " + verify +
                        ". Nothing is installed until you choose Launch.", 0, 334, 600, 36, StrapFonts.Small, StrapPalette.Muted);

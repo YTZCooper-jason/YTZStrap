@@ -101,7 +101,7 @@ public partial class Form1
         btnYtzInstallUpdate = AddStrapButton(updater, "View & Update", 16, 258, 170);
         btnYtzReleasesPage = AddStrapButton(updater, "Open Releases Page", 196, 258, 180, StrapButton.ButtonKind.Secondary);
         AddStrapLabel(updater,
-            "To publish: tag a GitHub release v" + NextVersionHint() + " and attach " + UpdateManager.ReleaseExeName(NextVersionHint()) +
+            "To publish: tag a GitHub release v" + NextVersionHint() + " and attach " + UpdateManager.ReleaseInstallerName(NextVersionHint()) +
             " (from dotnet publish -c Release).",
             392, 258, 540, muted: true, StrapFonts.Small, height: 36);
         btnYtzInstallUpdate.Enabled = false;

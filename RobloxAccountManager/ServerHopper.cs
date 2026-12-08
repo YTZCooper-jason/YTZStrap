@@ -8,6 +8,45 @@ public sealed record HopPick(PublicServerInfo Server, string Why, string? Region
 public sealed record SnipeRegion(string Name, Func<RegionInfo, bool> Matches);
 
 /// <summary>
+/// v1.6: Smart Server Sniper filters (Solo Home and the Server Browser): a player-count range,
+/// a preferred region ("Any" = no address probing) and whether servers visited in the last 24 hours
+/// are skipped. Saved in strap_settings.json.
+/// </summary>
+public sealed record SniperFilters(int MinPlayers, int MaxPlayers, string Region, bool ExcludeVisited)
+{
+    public const string AnyRegion = "Any";
+
+    /// <summary>The prompt's region names, mapped to the sniper's region tests.</summary>
+    public static readonly IReadOnlyList<(string Name, string SnipeName)> RegionChoices = new[]
+    {
+        (AnyRegion, string.Empty),
+        ("Oceania / AU (Sydney)", "Oceania (AU / Sydney)"),
+        ("Asia", "Asia (SG / Tokyo / HK)"),
+        ("US", "US (any)"),
+        ("EU", "Europe (EU)"),
+        ("South America", "South America")
+    };
+
+    public static SniperFilters Default => new(0, 0, AnyRegion, true);
+
+    /// <summary>The region test, or null for Any.</summary>
+    public SnipeRegion? SnipeRegion =>
+        RegionChoices.FirstOrDefault(r => string.Equals(r.Name, Region, StringComparison.OrdinalIgnoreCase)) is var c && c.SnipeName is { Length: > 0 } name
+            ? ServerHopper.FindRegion(name)
+            : null;
+
+    public bool Allows(PublicServerInfo s) =>
+        (MinPlayers <= 0 || s.Playing >= MinPlayers) && (MaxPlayers <= 0 || s.Playing <= MaxPlayers);
+
+    public string Describe() =>
+        (MinPlayers <= 0 && MaxPlayers <= 0 ? "any size" :
+         MaxPlayers <= 0 ? MinPlayers + "+ players" :
+         Math.Max(0, MinPlayers) + "–" + MaxPlayers + " players") +
+        ", " + (string.Equals(Region, AnyRegion, StringComparison.OrdinalIgnoreCase) ? "any region" : Region) +
+        (ExcludeVisited ? ", new servers only (24h)" : string.Empty);
+}
+
+/// <summary>
 /// v1.4: Smart Server Hopper &amp; Region Sniper. Picks a public server of a place:
 ///
 /// - Hop to New Server: a server with room that you were not in recently. "Recently" is the
@@ -48,6 +87,16 @@ public static class ServerHopper
     public static SnipeRegion? FindRegion(string? name) =>
         Regions.FirstOrDefault(r => string.Equals(r.Name, name, StringComparison.OrdinalIgnoreCase));
 
+    /// <summary>v1.6: servers seen before this time do not count as visited (Clear Hop History).</summary>
+    public static DateTime HistoryClearedUtc { get; set; } = DateTime.MinValue;
+
+    /// <summary>v1.6: Clear Hop History: forgets this run's servers; history before now is ignored.</summary>
+    public static void ClearHopHistory()
+    {
+        lock (SeenLock) SeenThisRun.Clear();
+        HistoryClearedUtc = DateTime.UtcNow;
+    }
+
     /// <summary>Remembers a server the tracker saw this run (teleports included).</summary>
     public static void NoteSeen(string? jobId)
     {
@@ -58,7 +107,9 @@ public static class ServerHopper
     /// <summary>The servers to avoid for placeId: session history (24 h) plus this run.</summary>
     public static HashSet<string> RecentServers(SessionHistoryManager? history, long placeId)
     {
-        HashSet<string> recent = history?.RecentJobIds(placeId, DateTime.UtcNow - RecentWindow) ?? new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        DateTime since = DateTime.UtcNow - RecentWindow;
+        if (HistoryClearedUtc > since) since = HistoryClearedUtc;
+        HashSet<string> recent = history?.RecentJobIds(placeId, since) ?? new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         lock (SeenLock) recent.UnionWith(SeenThisRun);
         return recent;
     }
@@ -66,9 +117,12 @@ public static class ServerHopper
     private static bool HasRoom(PublicServerInfo s) => s.MaxPlayers <= 0 || s.Playing < s.MaxPlayers;
 
     /// <summary>Hop to New Server. Null when every listed server is full or was visited recently.</summary>
-    public static async Task<HopPick?> FindNewServerAsync(long placeId, ISet<string> avoid, string? currentJobId, CancellationToken ct)
+    public static async Task<HopPick?> FindNewServerAsync(long placeId, ISet<string> avoid, string? currentJobId, CancellationToken ct,
+        SniperFilters? filters = null)
     {
-        List<PublicServerInfo> servers = await ServerBrowser.GetPublicServersAsync(placeId.ToString(), 2, ct).ConfigureAwait(false);
+        List<PublicServerInfo> servers = (await ServerBrowser.GetPublicServersAsync(placeId.ToString(), 2, ct).ConfigureAwait(false))
+            .Where(s => filters == null || filters.Allows(s)).ToList();
+        if (filters is { ExcludeVisited: false }) avoid = new HashSet<string>();
         List<PublicServerInfo> fresh = servers
             .Where(s => HasRoom(s) && !avoid.Contains(s.JobId) && !string.Equals(s.JobId, currentJobId, StringComparison.OrdinalIgnoreCase))
             .OrderByDescending(s => s.Playing)
@@ -76,6 +130,9 @@ public static class ServerHopper
 
         if (fresh.Count == 0)
         {
+            // v1.6: with "Exclude Visited" on, a visited server is never picked.
+            if (filters is { ExcludeVisited: true }) return null;
+
             // Everything was visited: fall back to any other server with room.
             fresh = servers.Where(s => HasRoom(s) && !string.Equals(s.JobId, currentJobId, StringComparison.OrdinalIgnoreCase))
                            .OrderByDescending(s => s.Playing).ToList();
@@ -91,11 +148,14 @@ public static class ServerHopper
     }
 
     /// <summary>Join Smallest / Low-Pop Server. Null when no listed server has room.</summary>
-    public static async Task<HopPick?> FindSmallestAsync(long placeId, string? currentJobId, CancellationToken ct)
+    public static async Task<HopPick?> FindSmallestAsync(long placeId, string? currentJobId, CancellationToken ct,
+        SniperFilters? filters = null, ISet<string>? avoid = null)
     {
         List<PublicServerInfo> servers = await ServerBrowser.GetPublicServersAsync(placeId.ToString(), 2, ct).ConfigureAwait(false);
         PublicServerInfo? pick = servers
             .Where(s => HasRoom(s) && !string.Equals(s.JobId, currentJobId, StringComparison.OrdinalIgnoreCase))
+            .Where(s => filters == null || filters.Allows(s))
+            .Where(s => filters is not { ExcludeVisited: true } || avoid == null || !avoid.Contains(s.JobId))
             .OrderBy(s => s.Playing)
             .ThenBy(s => s.Ping ?? int.MaxValue)
             .FirstOrDefault();
@@ -108,7 +168,8 @@ public static class ServerHopper
     /// in the region (fullest of the matches seen), or null with the regions that were found.
     /// </summary>
     public static async Task<(HopPick? Pick, string Note)> SnipeRegionAsync(string cookie, long placeId, SnipeRegion region,
-        ServerRegionResolver resolver, string? currentJobId, IProgress<string>? progress, CancellationToken ct)
+        ServerRegionResolver resolver, string? currentJobId, IProgress<string>? progress, CancellationToken ct,
+        SniperFilters? filters = null, ISet<string>? avoid = null)
     {
         List<PublicServerInfo> servers = await ServerBrowser.GetPublicServersAsync(placeId.ToString(), 2, ct).ConfigureAwait(false);
 
@@ -117,12 +178,17 @@ public static class ServerHopper
         List<PublicServerInfo> candidates = servers
             .Where(s => s.MaxPlayers <= 0 || s.Playing < s.MaxPlayers)
             .Where(s => !string.Equals(s.JobId, currentJobId, StringComparison.OrdinalIgnoreCase))
+            .Where(s => filters == null || filters.Allows(s))
+            .Where(s => filters is not { ExcludeVisited: true } || avoid == null || !avoid.Contains(s.JobId))
             .OrderBy(s => s.Ping ?? int.MaxValue)
             .ThenByDescending(s => s.Playing)
             .Take(MaxProbes)
             .ToList();
 
-        if (candidates.Count == 0) return (null, "No public server with room was found.");
+        if (candidates.Count == 0)
+        {
+            return (null, filters == null ? "No public server with room was found." : "No public server matches the filters (" + filters.Describe() + ").");
+        }
 
         var seen = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         var matches = new List<(PublicServerInfo Server, RegionInfo Region)>();

@@ -1,4 +1,4 @@
-﻿using System.Diagnostics;
+using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -213,7 +213,7 @@ public partial class Form1
 
         // ---- Custom Skybox ----
         StrapCard sky = NewStrapCard(tabStrapSkybox, "Custom Skybox",
-            "PlatformContent\\pc\\textures\\sky (vanilla backed up to ModsBackup\\sky\\ with SHA-256)", YtzScaled(new Rectangle(16, 16, 952, 372)));
+            "Roblox's default sky faces (vanilla backed up to ModsBackup\\sky\\ with SHA-256)", YtzScaled(new Rectangle(16, 16, 952, 372)));
 
         AddStrapLabel(sky, "Skybox", 16, 60, 70, muted: true);
         cmbYtzSky = AddStrapCombo(sky, 88, 56, 260);
@@ -247,6 +247,15 @@ public partial class Form1
         btnYtzSkyApply = AddStrapButton(sky, "Apply Skybox", 16, 278, 180);
         btnYtzSkyRestore = AddStrapButton(sky, "Restore Vanilla Sky", 206, 278, 200, StrapButton.ButtonKind.Secondary);
         StrapButton folder = AddStrapButton(sky, "Open Sky Packs", 416, 278, 160, StrapButton.ButtonKind.Secondary);
+
+        // v1.6: what a custom sky can and cannot change.
+        Label skyScope = AddStrapLabel(sky,
+            "Replaces Roblox's default sky. Experiences that script their own Sky object in-game still show that sky instead.",
+            592, 274, 344, muted: false, StrapFonts.Small, height: 40);
+        skyScope.ForeColor = StrapPalette.Accent;
+        _strapTips?.SetToolTip(skyScope,
+            "Roblox draws its built-in sky (the six sky512 faces in PlatformContent\\pc\\textures\\sky) whenever a place has no Sky object of its own. " +
+            "Places that add a Sky object with their own textures override it, so those games keep their designed sky.");
         btnYtzSkyApply.Click += async (_, _) => await ApplyYtzSkyAsync(restore: false);
         btnYtzSkyRestore.Click += async (_, _) => await ApplyYtzSkyAsync(restore: true);
         folder.Click += (_, _) =>
@@ -309,7 +318,7 @@ public partial class Form1
         }
 
         lblYtzSlotNote = AddStrapLabel(slots,
-            "Originals are backed up with SHA-256 before the first replacement; Restore puts the verified original back. Cursors: PNG up to 512×512. Sounds: Mods, Sky & Audio > Sound Studio.",
+            "Originals are backed up with SHA-256 before the first replacement; Restore puts the verified original back. Cursors: PNG up to 512×512. Sounds: Mods, Sky && Audio > Sound Studio.",
             16, y + 4, 920, muted: true, StrapFonts.Small, height: 34);
         lblYtzSlotNote.Tag = "dynamic";
     }
@@ -917,6 +926,7 @@ public partial class Form1
         if (_ytzSky == null || _ytzSkyBusy) return;
 
         string preset = restore ? SkyboxManager.VanillaPreset : (cmbYtzSky.SelectedItem as string ?? SkyboxManager.VanillaPreset);
+        if (!await EnsureYtzRobloxClosedAsync(restore ? "Restore Vanilla Sky" : "Apply Skybox")) return; // v1.6
         _ytzSkyBusy = true;
         btnYtzSkyApply.Enabled = btnYtzSkyRestore.Enabled = false;
         lblYtzSkyStatus.Text = restore ? "Restoring the vanilla sky…" : "Applying " + preset + "…";
@@ -925,7 +935,7 @@ public partial class Form1
         SkyboxManager sky = _ytzSky;
         try
         {
-            SkyApplyResult result = await Task.Run(() => sky.Apply(preset, restore ? "restore vanilla sky" : "manual"));
+            SkyApplyResult result = await RunYtzWithLockRetryAsync(() => sky.Apply(preset, restore ? "restore vanilla sky" : "manual"), r => r.Locked);
             _strapSettings.SelectedSkybox = sky.SelectedPreset;
             SaveStrapSettings();
 
@@ -1091,6 +1101,12 @@ public partial class Form1
     private async Task ApplyYtzSlotsAsync(string what)
     {
         if (_strapMods == null || _strapEngine == null) return;
+        if (!await EnsureYtzRobloxClosedAsync("Apply Sounds & Slots")) // v1.6
+        {
+            lblYtzSlotNote.Text = what + ": saved; it is written before the next launch (Roblox is still open).";
+            lblYtzSlotNote.ForeColor = StrapPalette.Amber;
+            return;
+        }
 
         _ytzSlotBusy = true;
         lblYtzSlotNote.Text = what + ": applying…";
@@ -1101,7 +1117,7 @@ public partial class Form1
 
         try
         {
-            ModApplyResult result = await Task.Run(() => mods.ApplyProfile(kind, "slot change"));
+            ModApplyResult result = await RunYtzWithLockRetryAsync(() => mods.ApplyProfile(kind, "slot change"), r => r.Locked);
             lblYtzSlotNote.Text = what + ". " + result.Note;
             lblYtzSlotNote.ForeColor = result.Success ? StrapPalette.Emerald : StrapPalette.Amber;
         }
@@ -1135,8 +1151,8 @@ public partial class Form1
             return;
         }
 
-        // A temp copy, so the player never holds Roblox's own file open. v1.4: named after what
-        // the content really is (a WAV preset under Roblox's .ogg / .mp3 name plays as WAV).
+        // A temp copy, so the player never holds Roblox's own file open, named after what the
+        // content really is (an Ogg Vorbis file under Roblox's .mp3 name is tested as .ogg).
         bool isSound = AssetModManager.FindSlot(id)?.IsSound == true;
         string extension = Path.GetExtension(file);
         if (isSound)
@@ -1158,7 +1174,18 @@ public partial class Form1
         string temp = Path.Combine(Path.GetTempPath(), "ytzstrap-slot-test" + extension);
         try
         {
-            File.Copy(file, temp, overwrite: true);
+            // v1.6: Sound Pack Studio presets are Ogg Vorbis, which Windows cannot play. A preset
+            // (recognised by YTZStrap's own setup header) is decoded to a temporary WAV instead.
+            if (isSound && extension == ".ogg" &&
+                VorbisEncoder.TryDecodeOwn(File.ReadAllBytes(file), out float[] pcm, out int rate))
+            {
+                temp = Path.Combine(Path.GetTempPath(), "ytzstrap-slot-test.wav");
+                File.WriteAllBytes(temp, VorbisEncoder.ToWav(pcm, rate));
+            }
+            else
+            {
+                File.Copy(file, temp, overwrite: true);
+            }
         }
         catch
         {

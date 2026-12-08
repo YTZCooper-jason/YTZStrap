@@ -1250,8 +1250,8 @@ public partial class Form1 : Form
 
         if (_macroHotkeyRegistered && string.Equals(key, cmbMacroHotkey.SelectedItem as string, StringComparison.Ordinal))
         {
-            MessageBox.Show(
-                $"{key} is already the macro hotkey. The kill switch needs a different key.\n\n" +
+            if (StartupOptions.LayoutAuditFolder == null) // an unattended audit never stops on a box
+            MessageBox.Show($"{key} is already the macro hotkey. The kill switch needs a different key.\n\n" +
                 "Change either hotkey and try again.",
                 "Kill Switch", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return false;
@@ -1264,8 +1264,9 @@ public partial class Form1 : Form
                 ? "Another program is already using that key."
                 : $"Windows error {err}.";
 
-            MessageBox.Show(
-                $"Could not register {key} as the kill switch hotkey.\n\n{reason}\n\n" +
+            if (StartupOptions.LayoutAuditFolder == null) // an unattended audit never stops on a box
+
+            MessageBox.Show($"Could not register {key} as the kill switch hotkey.\n\n{reason}\n\n" +
                 "Pick a different key and try again.",
                 "Kill Switch", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return false;
@@ -1364,7 +1365,7 @@ public partial class Form1 : Form
 
         if (problem != null)
         {
-            if (showErrors)
+            if (showErrors && StartupOptions.LayoutAuditFolder == null)
             {
                 MessageBox.Show(problem + "\n\nPick a different macro hotkey.", "Macro Hotkey",
                     MessageBoxButtons.OK, MessageBoxIcon.Warning);
@@ -2423,6 +2424,8 @@ public partial class Form1 : Form
         if (cancelled || IsDisposed || _killing) return;
 
         ApplyCookieCheckResults(results);
+        NoteYtzCookieChecks(results.Where(r => _accounts.Contains(r.Account) && r.Account.EncryptedCookie == r.EncryptedCookie)
+            .Select(r => (r.Account, r.IsValid))); // v1.6: Cookie Health pills
     }
 
     private void ApplyCookieCheckResults(List<CookieCheckResult> results)

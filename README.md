@@ -21,12 +21,18 @@
 - **FastFlag engine:** allowlisted FastFlag profiles, a config watchdog, Flag Packs, Safe Mode and a dry-run preview.
 - **Bootstrapper:** can handle `roblox-player:` links, so **Play** on Roblox.com launches through YTZStrap with your profile and mods.
 - **Mods & textures:** content mods, skyboxes, cursor and sound slots, the Potato Texture Stripper and the Roblox UI tint. Every change is backed up with SHA-256 checks and can be restored to vanilla.
+- **Fonts & crosshair (v1.6):** swap Roblox's UI fonts for Segoe UI, Consolas, Calibri, Arial Rounded or your own .ttf, and design a shift-lock reticle (Dot, Cross, Ring, Diamond) in any color. Both restore to vanilla in one click.
+- **Sound Pack Studio:** built-in presets are real Ogg Vorbis files; your own .ogg files work in all 8 slots.
+- **Squad Routines (v1.6):** one click launches a group, tiles the windows, mutes the alts and starts Anti-AFK.
+- **Smart Server Sniper (v1.6):** player-count range, preferred region, and skipping servers you joined in the last 24 hours.
+- **Account status (v1.6):** Cookie Health, account age, Premium and last-played pills on every account.
+- **.ytzpack (v1.6):** share your theme, sky, loading screen, crosshair, font and safe flag pack as one file. Accounts, cookies and webhooks are never included.
 - **Multi-account tools:** staggered group launch, Quick-Join, window grids, Auto-Rejoin, Anti-AFK, a process tuner, server tracking, Discord Rich Presence and webhook alerts.
 - **Install and updates:** a single-file exe, a step-by-step first-run installer, a clean uninstaller, and an opt-in updater: a gold banner tells you about a new release, and nothing downloads until you choose to.
 
 ## Download and install
 
-1. Download **`YTZStrap-v<version>.exe`** (for example `YTZStrap-v1.5.exe`) from the
+1. Download **`YTZStrap-v<version>.Installer.exe`** (for example `YTZStrap-v1.6.Installer.exe`) from the
    [latest release](https://github.com/YTZCooper-jason/YTZStrap/releases/latest). It's a single
    standalone file, and you **don't need to install .NET**.
 2. Run it. On the first run the installer offers to:
@@ -50,7 +56,7 @@ this choice. Delete that file to see the installer again.
 You can uninstall in two ways: **About > Updates & Install > Uninstall YTZStrap**, or
 **Settings > Apps > YTZStrap > Uninstall**. The uninstaller works in this order:
 
-1. **It restores vanilla Roblox first.** Modded textures, sounds, the skybox and the Roblox UI tint
+1. **It restores vanilla Roblox first.** Modded textures, sounds, fonts, the crosshair, the skybox and the Roblox UI tint
    come back from their verified backups, and the `ClientAppSettings.json` file that YTZStrap wrote
    is removed.
 2. It gives `roblox-player:` back to Roblox and removes the shortcuts and the Apps & features entry.
@@ -74,7 +80,7 @@ on its own:
 3. **View & Update** opens the update window. It shows *Current → Available*, the release notes, and
    **Download & Update**, which runs these steps with a progress bar (percentage, MB and MB/s):
    1. connecting to GitHub Releases,
-   2. downloading `YTZStrap-vX.Y.exe`,
+   2. downloading `YTZStrap-vX.Y.Installer.exe`,
    3. verifying its size, its Windows program header and its SHA-256 (against the digest GitHub
       publishes for the asset, when there is one),
    4. staging it in `Updates\` next to the exe.
@@ -107,11 +113,11 @@ installer.
    (`1.6`) in `RobloxAccountManager.csproj`. Every title, badge, the installer, the updater and the
    tray read the version from there.
 2. Run `dotnet publish -c Release`. Besides the normal publish folder, this writes
-   `YTZStrap-v1.6.exe` to `Desktop\YTZStrap-Release\` and `OneDrive\Desktop\YTZStrap-Release\`,
+   `YTZStrap-v1.6.Installer.exe` to `Desktop\YTZStrap-Release\` and `OneDrive\Desktop\YTZStrap-Release\`,
    and removes older `YTZStrap*.exe` files there. (Change the folders with
    `-p:YtzReleaseExportDirs="<a>;<b>"`, or turn this off with `-p:YtzSkipReleaseExport=true`.)
 3. Create a release on https://github.com/YTZCooper-jason/YTZStrap/releases/new tagged **`v1.6`**
-   and attach **`YTZStrap-v1.6.exe`**. The updater accepts any `.exe` asset whose name starts with
+   and attach **`YTZStrap-v1.6.Installer.exe`**. The updater accepts any `.exe` asset whose name starts with
    `YTZStrap`. Write the changes in the release notes, because YTZStrap shows them in the update window.
 
 ## Command-line options

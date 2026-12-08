@@ -1,4 +1,4 @@
-﻿// === PART 1 OF 2: START ===
+// === PART 1 OF 2: START ===
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.Security.Cryptography;
@@ -378,12 +378,25 @@ public sealed class AssetModManager : IDisposable
     public static string? SniffAudio(byte[] data)
     {
         if (data.Length < 12) return null;
-        if (data[0] == (byte)'O' && data[1] == (byte)'g' && data[2] == (byte)'g' && data[3] == (byte)'S') return "ogg";
+        if (data[0] == (byte)'O' && data[1] == (byte)'g' && data[2] == (byte)'g' && data[3] == (byte)'S') return IsOggVorbis(data) ? "ogg" : null;
         if (data[0] == (byte)'R' && data[1] == (byte)'I' && data[2] == (byte)'F' && data[3] == (byte)'F' &&
             data[8] == (byte)'W' && data[9] == (byte)'A' && data[10] == (byte)'V' && data[11] == (byte)'E') return "wav";
         if (data[0] == (byte)'I' && data[1] == (byte)'D' && data[2] == (byte)'3') return "mp3";
         if (data[0] == 0xFF && (data[1] & 0xE0) == 0xE0) return "mp3";
         return null;
+    }
+
+    /// <summary>
+    /// v1.6: an Ogg file whose first packet is a Vorbis identification header ("\x01vorbis").
+    /// Ogg Opus / FLAC / Speex share the container but not the codec, so they are refused.
+    /// </summary>
+    public static bool IsOggVorbis(byte[] data)
+    {
+        if (data.Length < 28 || data[0] != (byte)'O' || data[1] != (byte)'g' || data[2] != (byte)'g' || data[3] != (byte)'S') return false;
+        int start = 27 + data[26];
+        if (data.Length < start + 7 || data[start] != 1) return false;
+        return data[start + 1] == (byte)'v' && data[start + 2] == (byte)'o' && data[start + 3] == (byte)'r' &&
+               data[start + 4] == (byte)'b' && data[start + 5] == (byte)'i' && data[start + 6] == (byte)'s';
     }
 
     public string SlotsFolder => Path.Combine(_dataFolder, SlotsFolderName);
@@ -472,7 +485,7 @@ public sealed class AssetModManager : IDisposable
             }
             else if (SniffAudio(data) == null)
             {
-                error = "Pick an Ogg Vorbis, MP3 or WAV file (the file's content is checked, not its name).";
+                error = "Pick an Ogg Vorbis (.ogg), MP3 or WAV file. The content is checked, not the name; Ogg Opus is not supported.";
                 return false;
             }
 
