@@ -1,0 +1,635 @@
+// YTZStrap - Built by YTZ / Cooper_jason. Licensed under GPL-3.0 (see LICENSE).
+using System.Diagnostics;
+using System.Net;
+using System.Net.Http.Headers;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+
+namespace RobloxAccountManager;
+
+/// <summary>v1.3: what the GitHub Releases check found.</summary>
+public sealed record UpdateCheckResult(
+    bool Success,
+    bool UpdateAvailable,
+    string Repository,
+    string CurrentVersion,
+    string? LatestVersion,
+    string? TagName,
+    string? ReleaseName,
+    string? ReleaseNotes,
+    string? ReleaseUrl,
+    DateTimeOffset? PublishedAt,
+    string? AssetName,
+    string? AssetUrl,
+    long AssetSize,
+    string? AssetSha256,
+    string Message);
+
+/// <summary>v1.5: bytes received so far and the expected total (0 when GitHub did not say).</summary>
+public readonly record struct DownloadProgress(long Bytes, long Total);
+
+/// <summary>v1.5: a downloaded, SHA-256 verified update that waits in the Updates folder until the user launches it.</summary>
+public sealed record StagedUpdate(string Version, string FilePath, string Sha256, long Size, string? ReleaseUrl, string? ReleaseNotes);
+
+/// <summary>
+/// v1.3, reworked in v1.5: the opt-in updater, backed by GitHub Releases.
+///
+/// 1. Check: GET https://api.github.com/repos/&lt;owner&gt;/&lt;repo&gt;/releases/latest (no token,
+///    so the public 60 requests/hour limit applies; drafts and pre-releases are never offered).
+///    The repository is YTZCooper-jason/YTZStrap unless the user set another one. The tag
+///    ("v1.6" or "1.6") is compared with AppBrand.Version. The asset is YTZStrap-v&lt;version&gt;.exe,
+///    else YTZStrap.exe, else any .exe whose name starts with YTZStrap.
+/// 2. Nothing happens on its own: the app shows a banner, and only "View &amp; Update" opens
+///    UpdateProgressForm, which downloads to the Updates folder next to the exe, verifies the
+///    size, the MZ header and the SHA-256 (GitHub's published digest when there is one), and
+///    stages the file as Updates\YTZStrap-v&lt;version&gt;.exe with Updates\staged.json.
+/// 3. Only "Launch YTZStrap vX.Y Now" swaps it in: the running YTZStrap.exe (for the installed
+///    copy %LocalAppData%\YTZStrap\YTZStrap.exe, so shortcuts and roblox-player: keep working)
+///    becomes YTZStrap.exe.old, the staged file takes its name, and it is started with
+///    --updated-from=&lt;pid&gt;. "Close &amp; Launch Later" leaves the staged file where it is.
+///
+/// Nothing is sent to GitHub except the request itself (User-Agent "YTZStrap-Updater/&lt;version&gt;").
+/// </summary>
+public static class UpdateManager
+{
+    /// <summary>v1.5: the official repository, used whenever the user has not set another one.</summary>
+    public const string DefaultGitHubRepo = "YTZCooper-jason/YTZStrap";
+
+    public const string UpdatedFromArgument = "--updated-from=";
+
+    private const string DownloadSuffix = ".download";
+    private const string PartSuffix = ".part";
+    private const string OldSuffix = ".old";
+    private const string StagingFolderName = "Updates";
+    private const string StagedManifestName = "staged.json";
+
+    private static readonly Regex RepoPattern = new(@"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})/[A-Za-z0-9._-]{1,100}$", RegexOptions.CultureInvariant);
+
+    private static readonly HttpClient Http = CreateClient();
+
+    private static HttpClient CreateClient()
+    {
+        var client = new HttpClient(new SocketsHttpHandler
+        {
+            AutomaticDecompression = DecompressionMethods.All,
+            AllowAutoRedirect = true,
+            PooledConnectionLifetime = TimeSpan.FromMinutes(5)
+        })
+        {
+            Timeout = Timeout.InfiniteTimeSpan // Per request (CancellationToken) instead.
+        };
+
+        client.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("YTZStrap-Updater", AppBrand.Version));
+        return client;
+    }
+
+    public static string ExecutablePath => Environment.ProcessPath ?? Application.ExecutablePath;
+
+    /// <summary>v1.5: Updates\ next to the exe (same volume, so launching the update is a rename).</summary>
+    public static string StagingFolder => Path.Combine(Path.GetDirectoryName(ExecutablePath) ?? AppContext.BaseDirectory, StagingFolderName);
+
+    /// <summary>v1.5: "YTZStrap-v1.6.exe", the release asset and staged file name for a version.</summary>
+    public static string ReleaseExeName(string version) => Path.GetFileNameWithoutExtension(AppBrand.ExeName) + "-v" + version + ".exe";
+
+    // =====================================================================
+    // Repository slug
+    // =====================================================================
+
+    /// <summary>
+    /// "owner/repo" from what the user pasted: owner/repo, github.com/owner/repo,
+    /// https://github.com/owner/repo(.git)(/releases...). Null when it is not a GitHub repository.
+    /// </summary>
+    public static string? NormalizeRepository(string? input)
+    {
+        if (string.IsNullOrWhiteSpace(input)) return null;
+
+        string text = input.Trim().Trim('"', '\'', '<', '>');
+
+        int host = text.IndexOf("github.com", StringComparison.OrdinalIgnoreCase);
+        if (host >= 0)
+        {
+            text = text[(host + "github.com".Length)..];
+        }
+
+        text = text.TrimStart('/', ':');
+
+        string[] parts = text.Split(new[] { '/' }, StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length < 2) return null;
+
+        string owner = parts[0];
+        string repo = parts[1];
+        int cut = repo.IndexOfAny(new[] { '?', '#' });
+        if (cut >= 0) repo = repo[..cut];
+        if (repo.EndsWith(".git", StringComparison.OrdinalIgnoreCase)) repo = repo[..^4];
+
+        string slug = owner + "/" + repo;
+        return RepoPattern.IsMatch(slug) ? slug : null;
+    }
+
+    /// <summary>v1.5: the repository to use: the user's own one when set, else YTZCooper-jason/YTZStrap.</summary>
+    public static string EffectiveRepository(string? configured) => NormalizeRepository(configured) ?? DefaultGitHubRepo;
+
+    public static string RepositoryUrl(string repository) => "https://github.com/" + repository;
+
+    public static string ReleasesPageUrl(string repository) => RepositoryUrl(repository) + "/releases";
+
+    // =====================================================================
+    // Versions
+    // =====================================================================
+
+    /// <summary>"v1.4", "1.4.2", "YTZStrap-v1.4" -> 1.4 / 1.4.2. Null when no version is in it.</summary>
+    public static Version? ParseVersion(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return null;
+
+        Match match = Regex.Match(text, @"(\d+)(?:\.(\d+))?(?:\.(\d+))?(?:\.(\d+))?", RegexOptions.CultureInvariant);
+        if (!match.Success) return null;
+
+        int Part(int i) => match.Groups[i].Success && int.TryParse(match.Groups[i].Value, out int v) ? v : 0;
+        return new Version(Part(1), Part(2), Part(3), Part(4));
+    }
+
+    public static Version CurrentVersion => ParseVersion(AppBrand.Version) ?? new Version(0, 0, 0, 0);
+
+    public static string Short(Version version)
+    {
+        if (version.Revision > 0) return version.ToString(4);
+        if (version.Build > 0) return version.ToString(3);
+        return version.ToString(2);
+    }
+
+    // =====================================================================
+    // Check
+    // =====================================================================
+
+    public static async Task<UpdateCheckResult> CheckAsync(string? repositoryInput, CancellationToken ct = default)
+    {
+        string current = AppBrand.Version;
+        string repository = EffectiveRepository(repositoryInput);
+
+        try
+        {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(TimeSpan.FromSeconds(20));
+
+            using var request = new HttpRequestMessage(HttpMethod.Get, "https://api.github.com/repos/" + repository + "/releases/latest");
+            request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
+            request.Headers.Add("X-GitHub-Api-Version", "2022-11-28");
+
+            using HttpResponseMessage response = await Http.SendAsync(request, timeout.Token).ConfigureAwait(false);
+
+            if (response.StatusCode == HttpStatusCode.NotFound)
+            {
+                return Fail(repository, current,
+                    "No published release found for " + repository + " yet (or the repository is private or misspelled).");
+            }
+
+            if (response.StatusCode is HttpStatusCode.Forbidden or HttpStatusCode.TooManyRequests)
+            {
+                return Fail(repository, current, "GitHub rate limit reached (60 checks per hour without sign-in). Try again later.");
+            }
+
+            if (!response.IsSuccessStatusCode)
+            {
+                return Fail(repository, current, "GitHub answered " + (int)response.StatusCode + " " + response.ReasonPhrase + ".");
+            }
+
+            string json = await response.Content.ReadAsStringAsync(timeout.Token).ConfigureAwait(false);
+            return ParseRelease(repository, current, json);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            return Fail(repository, current, "GitHub did not answer within 20 seconds.");
+        }
+        catch (HttpRequestException ex)
+        {
+            return Fail(repository, current, "Could not reach GitHub: " + ex.Message);
+        }
+        catch (JsonException)
+        {
+            return Fail(repository, current, "GitHub sent a release that could not be read.");
+        }
+    }
+
+    private static UpdateCheckResult ParseRelease(string repository, string current, string json)
+    {
+        using JsonDocument doc = JsonDocument.Parse(json);
+        JsonElement root = doc.RootElement;
+
+        string? tag = GetString(root, "tag_name");
+        string? name = GetString(root, "name");
+        string? body = GetString(root, "body");
+        string? url = GetString(root, "html_url");
+        DateTimeOffset? published = root.TryGetProperty("published_at", out JsonElement p) && p.ValueKind == JsonValueKind.String &&
+                                    DateTimeOffset.TryParse(p.GetString(), out DateTimeOffset when) ? when : null;
+
+        Version? latest = ParseVersion(tag) ?? ParseVersion(name);
+        if (latest == null)
+        {
+            return Fail(repository, current, "The latest release (" + (tag ?? "no tag") + ") has no version number in its tag, such as v1.6.");
+        }
+
+        string latestText = Short(latest);
+
+        // v1.5 asset choice: YTZStrap-v<version>.exe, then YTZStrap.exe, then any YTZStrap*.exe.
+        string? assetName = null, assetUrl = null, sha256 = null;
+        long assetSize = 0;
+
+        if (root.TryGetProperty("assets", out JsonElement assets) && assets.ValueKind == JsonValueKind.Array)
+        {
+            string prefix = Path.GetFileNameWithoutExtension(AppBrand.ExeName);
+            JsonElement? pick = null;
+            int pickRank = int.MaxValue;
+
+            foreach (JsonElement asset in assets.EnumerateArray())
+            {
+                string? n = GetString(asset, "name");
+                if (n == null || !n.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) continue;
+                if (!n.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) continue;
+
+                int rank = string.Equals(n, ReleaseExeName(latestText), StringComparison.OrdinalIgnoreCase) ? 0
+                    : string.Equals(n, AppBrand.ExeName, StringComparison.OrdinalIgnoreCase) ? 1
+                    : 2;
+
+                if (rank < pickRank)
+                {
+                    pick = asset;
+                    pickRank = rank;
+                }
+            }
+
+            if (pick is JsonElement chosen)
+            {
+                assetName = GetString(chosen, "name");
+                assetUrl = GetString(chosen, "browser_download_url");
+                assetSize = chosen.TryGetProperty("size", out JsonElement s) && s.TryGetInt64(out long size) ? size : 0;
+
+                // GitHub publishes "digest": "sha256:<hex>" for release assets.
+                string? digest = GetString(chosen, "digest");
+                if (digest != null && digest.StartsWith("sha256:", StringComparison.OrdinalIgnoreCase))
+                {
+                    sha256 = digest["sha256:".Length..].Trim().ToLowerInvariant();
+                }
+            }
+        }
+
+        bool newer = latest > CurrentVersion;
+        string message;
+
+        if (!newer)
+        {
+            message = "You have the latest version (" + AppBrand.DisplayVersion + "; newest release v" + latestText + ").";
+        }
+        else if (assetUrl == null)
+        {
+            message = "v" + latestText + " is out, but its release has no YTZStrap .exe to download. Get it from the releases page.";
+        }
+        else
+        {
+            message = "New Update Available: " + AppBrand.Name + " v" + latestText + " is ready (you have " + AppBrand.DisplayVersion + ").";
+        }
+
+        return new UpdateCheckResult(true, newer, repository, current, latestText, tag, name, body, url, published,
+            assetName, assetUrl, assetSize, sha256, message);
+    }
+
+    private static string? GetString(JsonElement element, string property)
+    {
+        return element.TryGetProperty(property, out JsonElement value) && value.ValueKind == JsonValueKind.String
+            ? value.GetString()
+            : null;
+    }
+
+    private static UpdateCheckResult Fail(string repository, string current, string message)
+    {
+        return new UpdateCheckResult(false, false, repository, current, null, null, null, null, null, null,
+            null, null, 0, null, message);
+    }
+
+    // =====================================================================
+    // Download, verify, stage (only from UpdateProgressForm, after the user asked for it)
+    // =====================================================================
+
+    /// <summary>Step 2: downloads the release exe to Updates\&lt;asset&gt;.part. Returns its path.</summary>
+    public static async Task<string> DownloadAsync(UpdateCheckResult release, IProgress<DownloadProgress>? progress, CancellationToken ct)
+    {
+        if (release.AssetUrl == null) throw new InvalidOperationException("The release has no .exe to download.");
+        if (!release.AssetUrl.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidOperationException("The download link is not HTTPS.");
+        }
+
+        Directory.CreateDirectory(StagingFolder);
+        string target = Path.Combine(StagingFolder, ReleaseExeName(release.LatestVersion ?? "0") + PartSuffix);
+        TryDelete(target);
+
+        try
+        {
+            using HttpResponseMessage response = await Http.GetAsync(release.AssetUrl, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+            response.EnsureSuccessStatusCode();
+            long total = response.Content.Headers.ContentLength ?? release.AssetSize;
+
+            await using Stream source = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+            await using var file = new FileStream(target, FileMode.Create, FileAccess.Write, FileShare.None, 81920, useAsync: true);
+
+            byte[] buffer = new byte[81920];
+            long read = 0;
+            int n;
+            progress?.Report(new DownloadProgress(0, total));
+            while ((n = await source.ReadAsync(buffer, ct).ConfigureAwait(false)) > 0)
+            {
+                await file.WriteAsync(buffer.AsMemory(0, n), ct).ConfigureAwait(false);
+                read += n;
+                progress?.Report(new DownloadProgress(read, total));
+            }
+        }
+        catch
+        {
+            TryDelete(target);
+            throw;
+        }
+
+        return target;
+    }
+
+    /// <summary>
+    /// Step 3: size, MZ header and SHA-256 (against GitHub's digest when it published one).
+    /// Returns the file's SHA-256. Deletes the file and throws when anything is wrong.
+    /// </summary>
+    public static string Verify(string path, UpdateCheckResult release)
+    {
+        try
+        {
+            var info = new FileInfo(path);
+            if (release.AssetSize > 0 && info.Length != release.AssetSize)
+            {
+                throw new InvalidDataException("The download is incomplete (" + info.Length + " of " + release.AssetSize + " bytes).");
+            }
+
+            using FileStream stream = File.OpenRead(path);
+            if (stream.ReadByte() != 'M' || stream.ReadByte() != 'Z')
+            {
+                throw new InvalidDataException("The download is not a Windows program.");
+            }
+
+            stream.Position = 0;
+            string actual = Convert.ToHexString(SHA256.HashData(stream)).ToLowerInvariant();
+            if (!string.IsNullOrEmpty(release.AssetSha256) && !string.Equals(actual, release.AssetSha256, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new InvalidDataException("The download does not match the SHA-256 that GitHub published for it.");
+            }
+
+            return actual;
+        }
+        catch
+        {
+            TryDelete(path);
+            throw;
+        }
+    }
+
+    /// <summary>Step 4: renames the verified download to Updates\YTZStrap-vX.Y.exe and records it in staged.json.</summary>
+    public static StagedUpdate Stage(string verifiedPath, UpdateCheckResult release, string sha256)
+    {
+        string version = release.LatestVersion ?? "0";
+        string staged = Path.Combine(StagingFolder, ReleaseExeName(version));
+
+        // Only one staged update at a time.
+        foreach (string old in SafeFiles(StagingFolder, "*.exe"))
+        {
+            if (!string.Equals(old, staged, StringComparison.OrdinalIgnoreCase)) TryDelete(old);
+        }
+
+        TryDelete(staged);
+        File.Move(verifiedPath, staged);
+
+        var update = new StagedUpdate(version, staged, sha256, new FileInfo(staged).Length, release.ReleaseUrl, release.ReleaseNotes);
+        string json = JsonSerializer.Serialize(new StagedManifest
+        {
+            Version = update.Version,
+            FileName = Path.GetFileName(staged),
+            Sha256 = update.Sha256,
+            Size = update.Size,
+            ReleaseUrl = update.ReleaseUrl,
+            ReleaseNotes = update.ReleaseNotes
+        }, new JsonSerializerOptions { WriteIndented = true });
+        File.WriteAllText(Path.Combine(StagingFolder, StagedManifestName), json, new UTF8Encoding(false));
+        return update;
+    }
+
+    private sealed class StagedManifest
+    {
+        public string Version { get; set; } = string.Empty;
+        public string FileName { get; set; } = string.Empty;
+        public string Sha256 { get; set; } = string.Empty;
+        public long Size { get; set; }
+        public string? ReleaseUrl { get; set; }
+        public string? ReleaseNotes { get; set; }
+    }
+
+    /// <summary>v1.5: the update a "Close &amp; Launch Later" left staged, when it is newer than this version.</summary>
+    public static StagedUpdate? FindStaged()
+    {
+        try
+        {
+            string manifest = Path.Combine(StagingFolder, StagedManifestName);
+            if (!File.Exists(manifest)) return null;
+
+            StagedManifest? data = JsonSerializer.Deserialize<StagedManifest>(File.ReadAllText(manifest));
+            if (data == null || data.FileName.Length == 0 || data.FileName.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0) return null;
+
+            string file = Path.Combine(StagingFolder, data.FileName);
+            Version? version = ParseVersion(data.Version);
+            if (version == null || version <= CurrentVersion || !File.Exists(file)) return null;
+            if (new FileInfo(file).Length != data.Size) return null;
+
+            return new StagedUpdate(Short(version), file, data.Sha256, data.Size, data.ReleaseUrl, data.ReleaseNotes);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    // =====================================================================
+    // Launch (only from "Launch YTZStrap vX.Y Now")
+    // =====================================================================
+
+    /// <summary>
+    /// Re-checks the staged file's SHA-256, swaps it in for the running exe and starts it. The
+    /// caller must close the app right after this returns true (the new process waits for it).
+    /// </summary>
+    public static bool LaunchStaged(StagedUpdate update, out string message)
+    {
+        string exe = ExecutablePath;
+        string old = exe + OldSuffix;
+
+        try
+        {
+            using FileStream stream = File.OpenRead(update.FilePath);
+            string actual = Convert.ToHexString(SHA256.HashData(stream)).ToLowerInvariant();
+            if (!string.Equals(actual, update.Sha256, StringComparison.OrdinalIgnoreCase))
+            {
+                stream.Dispose();
+                DiscardStaged();
+                message = "The staged update changed on disk since it was verified, so it was deleted. Download it again.";
+                return false;
+            }
+        }
+        catch (Exception ex)
+        {
+            message = "Could not read the staged update: " + ex.Message;
+            return false;
+        }
+
+        try
+        {
+            TryDelete(old);
+            File.Move(exe, old);
+        }
+        catch (Exception ex)
+        {
+            message = "Could not replace " + Path.GetFileName(exe) + " (" + ex.Message + "). " +
+                      "If it is in a protected folder such as Program Files, install YTZStrap to your user folder instead.";
+            return false;
+        }
+
+        try
+        {
+            File.Move(update.FilePath, exe);
+        }
+        catch (Exception ex)
+        {
+            // Put the running exe back under its name; the staged file stays for another try.
+            try { File.Move(old, exe); } catch { /* the .old copy is still there */ }
+            message = "Could not put the new version in place: " + ex.Message;
+            return false;
+        }
+
+        TryDelete(Path.Combine(StagingFolder, StagedManifestName));
+
+        try
+        {
+            Process.Start(new ProcessStartInfo
+            {
+                FileName = exe,
+                Arguments = UpdatedFromArgument + Environment.ProcessId,
+                WorkingDirectory = Path.GetDirectoryName(exe) ?? AppContext.BaseDirectory,
+                UseShellExecute = false
+            })?.Dispose();
+        }
+        catch (Exception ex)
+        {
+            message = "The update is in place but could not be started (" + ex.Message + "). Start " + AppBrand.Name + " again.";
+            return true; // The swap happened: the old process should still exit.
+        }
+
+        InstallManager.RefreshUninstallEntry();
+        message = "Starting " + AppBrand.Name + " v" + update.Version + "...";
+        return true;
+    }
+
+    /// <summary>Deletes the staged update (a "Skip" or a failed re-check).</summary>
+    public static void DiscardStaged()
+    {
+        foreach (string file in SafeFiles(StagingFolder, "*")) TryDelete(file);
+        TryDeleteFolderIfEmpty(StagingFolder);
+    }
+
+    // =====================================================================
+    // Start-up helpers (Program.Main)
+    // =====================================================================
+
+    /// <summary>
+    /// Started by LaunchStaged (or the installer): wait (up to 30 s) for the previous process to
+    /// exit, so it has released ROBLOX_singletonMutex before this one takes it.
+    /// </summary>
+    public static void WaitForPreviousProcess(string[] args)
+    {
+        foreach (string arg in args)
+        {
+            if (!arg.StartsWith(UpdatedFromArgument, StringComparison.OrdinalIgnoreCase)) continue;
+            if (!int.TryParse(arg[UpdatedFromArgument.Length..], out int pid) || pid <= 0 || pid == Environment.ProcessId) continue;
+
+            try
+            {
+                using Process previous = Process.GetProcessById(pid);
+                previous.WaitForExit(30000);
+            }
+            catch (ArgumentException)
+            {
+                // Already gone.
+            }
+            catch (InvalidOperationException)
+            {
+                // Already gone.
+            }
+        }
+    }
+
+    /// <summary>
+    /// Deletes YTZStrap.exe.old / .download left by an update, interrupted downloads, and a
+    /// staged update that is not newer than this version (it has been launched). Never throws.
+    /// </summary>
+    public static void CleanupLeftovers()
+    {
+        string exe = ExecutablePath;
+        TryDelete(exe + OldSuffix);
+        TryDelete(exe + DownloadSuffix);
+
+        foreach (string part in SafeFiles(StagingFolder, "*" + PartSuffix)) TryDelete(part);
+
+        if (Directory.Exists(StagingFolder) && FindStaged() == null) DiscardStaged();
+    }
+
+    private static IEnumerable<string> SafeFiles(string folder, string pattern)
+    {
+        try
+        {
+            return Directory.Exists(folder) ? Directory.GetFiles(folder, pattern) : Array.Empty<string>();
+        }
+        catch
+        {
+            return Array.Empty<string>();
+        }
+    }
+
+    private static void TryDelete(string path)
+    {
+        try
+        {
+            if (File.Exists(path)) File.Delete(path);
+        }
+        catch
+        {
+            // Still in use (the old process has not exited yet): removed on the next start.
+        }
+    }
+
+    private static void TryDeleteFolderIfEmpty(string folder)
+    {
+        try
+        {
+            if (Directory.Exists(folder) && !Directory.EnumerateFileSystemEntries(folder).Any()) Directory.Delete(folder);
+        }
+        catch
+        {
+            // Ignore.
+        }
+    }
+
+    /// <summary>Opens a link in the default browser. Never throws.</summary>
+    public static void OpenUrl(string url)
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo { FileName = url, UseShellExecute = true })?.Dispose();
+        }
+        catch
+        {
+            // No browser registered.
+        }
+    }
+}

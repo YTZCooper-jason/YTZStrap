@@ -1,0 +1,101 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ImplicitUsings>enable</ImplicitUsings>
+
+    <!-- v1.3: the exe is YTZStrap.exe. The namespace (and the embedded resource names) stay
+         RobloxAccountManager. A roblox-player: handler that still points at the old
+         RobloxAccountManager.exe is replaced automatically the next time the protocol is
+         registered (any handler with dash-dash-strap-protocol counts as a YTZStrap handler). -->
+    <AssemblyName>YTZStrap</AssemblyName>
+
+    <!-- v1.4: the Obsidian Black & Metallic Gold YTZ emblem (16-256 px), made from the same
+         drawing as the in-app logo with "YTZStrap.exe export-icon". Embedded in the exe, so
+         File Explorer, the taskbar, shortcuts and Apps & features show it. -->
+    <ApplicationIcon>YTZStrap.ico</ApplicationIcon>
+    <RootNamespace>RobloxAccountManager</RootNamespace>
+
+    <!-- v1.3: Bloxstrap-style single-file packaging: "dotnet publish -c Release" produces one
+         standalone bin\Release\net10.0-windows\publish\YTZStrap.exe that runs without a
+         .NET install (the runtime, WinForms and the native WebView2 loader are bundled inside).
+         Trimming stays off: Windows Forms does not support it. -->
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <!-- Keep bin\Debug\net10.0-windows\ (no win-x64 subfolder), where existing dev data lives. -->
+    <AppendRuntimeIdentifierToOutputPath>false</AppendRuntimeIdentifierToOutputPath>
+    <SelfContained>true</SelfContained>
+    <PublishSingleFile>true</PublishSingleFile>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <IncludeAllContentForSelfExtract>false</IncludeAllContentForSelfExtract>
+    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+    <PublishTrimmed>false</PublishTrimmed>
+    <PublishReadyToRun>false</PublishReadyToRun>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <PublishDocumentationFiles>false</PublishDocumentationFiles>
+    <PublishReferencesDocumentationFiles>false</PublishReferencesDocumentationFiles>
+    <DebugType Condition="'$(Configuration)' == 'Release'">embedded</DebugType>
+
+    <!-- YTZStrap branding (file properties, Task Manager, About page). Short versions: 1.1, 1.2,
+         1.3 ... The auto-updater compares InformationalVersion with the GitHub release tag
+         (v1.3 or 1.3), so bump all four together for every release. -->
+    <AssemblyTitle>YTZStrap</AssemblyTitle>
+    <Product>YTZStrap</Product>
+    <Description>YTZStrap - Roblox multi-account launcher, FastFlag engine and bootstrapper. Built by YTZ / Cooper_jason. Free software under GPL-3.0.</Description>
+    <Company>YTZ / Cooper_jason</Company>
+    <Authors>YTZ / Cooper_jason</Authors>
+    <Copyright>Copyright (C) 2026 YTZ / Cooper_jason. Built by YTZ / Cooper_jason. Licensed under GPL-3.0.</Copyright>
+    <PackageLicenseExpression>GPL-3.0-only</PackageLicenseExpression>
+    <Version>1.5.0.0</Version>
+    <AssemblyVersion>1.5.0.0</AssemblyVersion>
+    <FileVersion>1.5.0.0</FileVersion>
+    <InformationalVersion>1.5</InformationalVersion>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+  </PropertyGroup>
+
+  <!-- v1.4/v1.5: every single-file publish is copied, named after the version
+       (YTZStrap-v1.5.exe, the name to attach to the GitHub release), to the release folders on
+       the Desktop and the OneDrive Desktop. Older YTZStrap*.exe files in those folders
+       (including the unversioned YTZStrap.exe that "publish -o <folder>" leaves there) are
+       removed. Override the folders with -p:YtzReleaseExportDirs="<a>;<b>", or turn it off with
+       -p:YtzSkipReleaseExport=true. -->
+  <PropertyGroup>
+    <YtzReleaseExportDirs Condition="'$(YtzReleaseExportDirs)' == ''">$(USERPROFILE)\Desktop\YTZStrap-Release;$(USERPROFILE)\OneDrive\Desktop\YTZStrap-Release</YtzReleaseExportDirs>
+  </PropertyGroup>
+
+  <Target Name="YtzExportRelease" AfterTargets="Publish"
+          Condition="'$(PublishSingleFile)' == 'true' and '$(YtzSkipReleaseExport)' != 'true'">
+    <PropertyGroup>
+      <YtzPublishedExe>$([System.IO.Path]::GetFullPath('$(PublishDir)'))$(TargetName).exe</YtzPublishedExe>
+      <YtzReleaseExeName>$(TargetName)-v$(InformationalVersion).exe</YtzReleaseExeName>
+    </PropertyGroup>
+    <ItemGroup>
+      <YtzExportDir Include="$(YtzReleaseExportDirs)" />
+    </ItemGroup>
+    <Error Condition="!Exists('$(YtzPublishedExe)')" Text="YTZStrap: $(YtzPublishedExe) was not found, nothing to export." />
+    <MakeDir Directories="@(YtzExportDir->'%(FullPath)')" />
+    <Copy SourceFiles="$(YtzPublishedExe)" DestinationFiles="%(YtzExportDir.FullPath)\$(YtzReleaseExeName)" SkipUnchangedFiles="false" Retries="3" RetryDelayMilliseconds="500" />
+    <ItemGroup>
+      <YtzOldReleaseExe Include="%(YtzExportDir.FullPath)\$(TargetName)*.exe" Exclude="%(YtzExportDir.FullPath)\$(YtzReleaseExeName)" />
+    </ItemGroup>
+    <Delete Files="@(YtzOldReleaseExe)" />
+    <Message Importance="high" Text="YTZStrap: removed older release exe %(YtzOldReleaseExe.Identity)" Condition="'@(YtzOldReleaseExe)' != ''" />
+    <Message Importance="high" Text="YTZStrap: exported $(YtzReleaseExeName) to %(YtzExportDir.FullPath)" />
+  </Target>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4370.26" />
+    <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="11.0.0" />
+  </ItemGroup>
+
+  <!-- The WebView2 package adds its WPF control assembly unconditionally. This is a WinForms-only
+       app, and that assembly drags in a second WindowsBase version (warning MSB3277). -->
+  <Target Name="StrapRemoveWebView2Wpf" BeforeTargets="ResolveAssemblyReferences">
+    <ItemGroup>
+      <Reference Remove="@(Reference)" Condition="'%(Filename)' == 'Microsoft.Web.WebView2.Wpf'" />
+    </ItemGroup>
+  </Target>
+
+</Project>
