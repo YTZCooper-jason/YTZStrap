@@ -601,6 +601,8 @@ public partial class Form1
 
     private void UpdateYtzQuickJoinPill()
     {
+        if (YtzShowPlayerPill(txtYtzQuickJoin, pillYtzQuickJoin)) return; // v1.9: @username
+
         QuickJoinInput parsed = QuickJoinParser.Parse(txtYtzQuickJoin.Text, LauncherFallbackPlaceId());
 
         (string text, Color color) = parsed.Kind switch
@@ -627,6 +629,13 @@ public partial class Form1
         // Phase 7: the Solo Home page passes its own Quick-Join box and pill.
         box ??= txtYtzQuickJoin;
         pill ??= pillYtzQuickJoin;
+
+        // v1.9: "@username" / "user:123" / a profile link joins that player.
+        if (PlayerJoiner.ParsePlayerReference(box.Text, requirePrefix: true) is string playerRef)
+        {
+            return await ResolveYtzPlayerJoinAsync(cookieAccount, playerRef, pill);
+        }
+
         QuickJoinInput parsed = QuickJoinParser.Parse(box.Text, fallbackPlaceId ?? LauncherFallbackPlaceId());
 
         if (parsed.Kind is QuickJoinKind.Empty or QuickJoinKind.Invalid)

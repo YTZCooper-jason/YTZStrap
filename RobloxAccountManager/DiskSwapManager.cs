@@ -507,12 +507,11 @@ public abstract class DiskSwapManager : IDisposable
     {
         try
         {
-            string versions = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Roblox", "Versions");
             foreach (string folder in Directory.GetDirectories(root))
             {
                 string hash = Path.GetFileName(folder);
                 if (string.Equals(hash, currentHash, StringComparison.OrdinalIgnoreCase)) continue;
-                if (Directory.Exists(Path.Combine(versions, hash))) continue;
+                if (IsolatedClientManager.VersionFolderExists(hash)) continue; // v1.9: stock or isolated
                 Directory.Delete(folder, recursive: true);
             }
         }

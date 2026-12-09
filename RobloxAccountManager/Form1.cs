@@ -592,19 +592,35 @@ public partial class Form1 : Form
     /// <summary>
     /// Fires every 4 seconds while Auto Eco-Purge is ticked.
     /// </summary>
-    private void ecoTimer_Tick(object? sender, EventArgs e)
+    private bool _ecoPassRunning;
+
+    private async void ecoTimer_Tick(object? sender, EventArgs e)
     {
-        if (_killing || IsDisposed || _trimRunning || !chkAutoTrim.Checked)
+        if (_killing || IsDisposed || _trimRunning || _ecoPassRunning || !chkAutoTrim.Checked)
         {
             return;
         }
 
-        EcoResult? result = RunEcoPass();
-
-        if (result == null)
+        // v1.9: the tracked clients are read here (UI thread); every Win32 process / window call
+        // and EmptyWorkingSet runs on a thread-pool worker, so Alt-Tab never waits on an eco pass.
+        _ecoPassRunning = true;
+        EcoResult? result;
+        try
         {
+            ProcessHelper.EcoSnapshot snapshot = _processes.CaptureEcoSnapshot();
+            result = await Task.Run(() => _processes.RunEcoPassWithSnapshot(snapshot));
+        }
+        catch (Exception ex)
+        {
+            if (!IsDisposed) lblStatus.Text = "Eco Mode failed: " + ex.Message;
             return;
         }
+        finally
+        {
+            _ecoPassRunning = false;
+        }
+
+        if (IsDisposed || !chkAutoTrim.Checked) return;
 
         lblStatus.Text = $"Auto Eco-Purge at {DateTime.Now:HH:mm:ss}: {DescribeEco(result)}.";
         UpdateRamLabel();
@@ -4762,23 +4778,14 @@ public partial class Form1 : Form
     // Performance & Graphics Optimizer
     // =====================================================================
 
+    /// <summary>
+    /// v1.9: the isolated YTZStrap client folder (%LocalAppData%\YTZStrap\Client\version-xxxx\).
+    /// The Potato graphics FastFlags are written there, never into stock Roblox.
+    /// </summary>
     private static string? FindActiveRobloxVersionFolder()
     {
-        string versionsRoot = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "Roblox", "Versions");
-
-        if (!Directory.Exists(versionsRoot))
-        {
-            return null;
-        }
-
-        return new DirectoryInfo(versionsRoot)
-            .GetDirectories()
-            .Where(d => File.Exists(Path.Combine(d.FullName, ProcessHelper.RobloxProcessName + ".exe")))
-            .OrderByDescending(d => d.LastWriteTime)
-            .Select(d => d.FullName)
-            .FirstOrDefault();
+        string? exe = RobloxLauncher.FindRobloxPlayerBetaPath();
+        return exe == null ? null : Path.GetDirectoryName(exe);
     }
 
     private static string GetGlobalSettingsPath()
@@ -4860,7 +4867,7 @@ public partial class Form1 : Form
             {
                 MessageBox.Show(
                     "Could not find a Roblox installation.\n\n" +
-                    "Looked for RobloxPlayerBeta.exe inside %localappdata%\\Roblox\\Versions.\n" +
+                    "Looked for RobloxPlayerBeta.exe inside %localappdata%\\Roblox\\Versions (YTZStrap works on its own copy in %localappdata%\\YTZStrap\\Client).\n" +
                     "Install and launch Roblox once, then try again.",
                     "Roblox Not Found", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 lblStatus.Text = "Performance settings not applied: Roblox not found.";

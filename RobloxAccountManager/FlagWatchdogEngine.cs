@@ -825,6 +825,9 @@ public sealed class FlagWatchdogEngine : IDisposable
         }
     }
 
+    /// <summary>v1.9: the pack overlay for RobloxLauncher.CurrentLaunch, for a sync that is not raised by ClientLaunching (browser links).</summary>
+    public void PrepareOverlayForCurrentLaunch() => PrepareLaunchOverlay();
+
     /// <summary>Sets (or clears) the pack overlay for the launch that is about to start.</summary>
     private void PrepareLaunchOverlay()
     {
@@ -1807,10 +1810,13 @@ public sealed class FlagWatchdogEngine : IDisposable
     {
         if (!_started || _disposed) return;
 
+        // v1.9: the stock folders are watched for Roblox updates (read only: a new version is
+        // cloned into the isolated client), and the isolated client folder for the FastFlags file.
         string[] roots =
         {
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Roblox", "Versions"),
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "Roblox", "Versions")
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "Roblox", "Versions"),
+            IsolatedClientManager.ClientRoot
         };
 
         lock (_watchers)

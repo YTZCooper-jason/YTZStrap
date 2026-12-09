@@ -1336,7 +1336,7 @@ public static partial class RobloxLauncher
     /// version folder is never chosen over the current one after an update. If two have the same
     /// version, the one written last wins.
     /// </summary>
-    private static List<string> FindRobloxPlayerBetaCandidates()
+    private static List<string> FindVanillaPlayerBetaCandidates()
     {
         string[] roots =
         {
@@ -1391,12 +1391,25 @@ public static partial class RobloxLauncher
     }
 
     /// <summary>
-    /// The newest complete RobloxPlayerBeta.exe on the PC (highest file version, in a folder that
-    /// also has AppSettings.xml), or null if there is none.
+    /// v1.9: the newest complete STOCK RobloxPlayerBeta.exe (highest file version, in a folder
+    /// that also has AppSettings.xml), or null if there is none. Only for reading the stock
+    /// install (update checks, the isolated client sync, handing links back to Roblox): YTZStrap
+    /// never writes into this folder.
+    /// </summary>
+    public static string? FindVanillaRobloxPlayerBetaPath()
+    {
+        return FindVanillaPlayerBetaCandidates().FirstOrDefault();
+    }
+
+    /// <summary>
+    /// v1.9: the RobloxPlayerBeta.exe YTZStrap works on and launches: the isolated copy in
+    /// %LocalAppData%\YTZStrap\Client\version-xxxx\ (cloned from stock when needed, see
+    /// IsolatedClientManager), or null when Roblox is not installed or the copy cannot be made.
+    /// Every mod manager resolves its version folder through this, so stock Roblox stays vanilla.
     /// </summary>
     public static string? FindRobloxPlayerBetaPath()
     {
-        return FindRobloxPlayerBetaCandidates().FirstOrDefault();
+        return IsolatedClientManager.ResolvePlayerPath();
     }
 
     /// <summary>
@@ -1416,7 +1429,7 @@ public static partial class RobloxLauncher
     /// </summary>
     private static (string? folder, Version version) GetNewestVersionFolder()
     {
-        string? exe = FindRobloxPlayerBetaPath();
+        string? exe = FindVanillaRobloxPlayerBetaPath(); // v1.9: Roblox's updater writes the stock folder
         if (exe == null)
         {
             return (null, new Version(0, 0));
@@ -1535,7 +1548,7 @@ public static partial class RobloxLauncher
     {
         if (LiveClientGuard.BackgroundTuneDisabled) return false; // v1.8: never starts Roblox's updater either
 
-        if (!IsVersionMismatchReported && FindRobloxPlayerBetaPath() != null)
+        if (!IsVersionMismatchReported && FindVanillaRobloxPlayerBetaPath() != null)
         {
             return true;
         }
@@ -1555,7 +1568,7 @@ public static partial class RobloxLauncher
         try
         {
             // Another caller may have finished an update while this one waited.
-            if (!IsVersionMismatchReported && FindRobloxPlayerBetaPath() != null)
+            if (!IsVersionMismatchReported && FindVanillaRobloxPlayerBetaPath() != null)
             {
                 return true;
             }
@@ -1683,6 +1696,11 @@ public static partial class RobloxLauncher
         long browserTrackerId = 0)
     {
         LiveClientGuard.ThrowIfLaunchBlocked(); // v1.8: before any ticket request
+
+        // v1.9: build / refresh the isolated YTZStrap client off the UI thread (once per Roblox
+        // version), so the pre-launch hooks and StartClient find it ready.
+        await Task.Run(() => IsolatedClientManager.EnsureSynced()).ConfigureAwait(true);
+
         string ticket = await GetTicketAsync(cookie.Trim(), ticketReferer);
 
         // Holding UpdateLock while the client starts means a launch never overlaps an update
@@ -1710,7 +1728,12 @@ public static partial class RobloxLauncher
         // even if Roblox rewrote the file since the graphics profile was switched. Never throws.
         LastWindowedBootNote = EnsureWindowedBoot();
 
-        List<string> candidates = FindRobloxPlayerBetaCandidates();
+        // v1.9: the isolated YTZStrap client first (the one the pre-launch hooks modded). Only when
+        // it cannot be built or started does the untouched stock client start (unmodded).
+        var candidates = new List<string>();
+        string? isolated = FindRobloxPlayerBetaPath();
+        if (isolated != null) candidates.Add(isolated);
+        candidates.AddRange(FindVanillaPlayerBetaCandidates());
 
         if (candidates.Count == 0)
         {
@@ -1752,9 +1775,12 @@ public static partial class RobloxLauncher
                     UseShellExecute = false
                 });
 
+                // v1.9: a Solo Strap launch is always the protected Main client.
+                if (started != null && SoloMainLaunches) ProcessTuner.ProtectMainPid(started.Id, "Solo Strap");
                 started?.Dispose();
 
-                LastLaunchMethod = "RobloxPlayerBeta.exe (" + betaExePath + ")";
+                LastLaunchMethod = "RobloxPlayerBeta.exe (" + betaExePath + ")" +
+                                   (IsolatedClientManager.IsIsolatedPath(betaExePath) ? " [YTZStrap client]" : " [stock, unmodded]");
                 return;
             }
             catch (System.ComponentModel.Win32Exception ex)

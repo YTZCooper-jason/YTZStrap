@@ -1795,7 +1795,7 @@ public partial class Form1
         if (_strapTickCount % 5 == 0)
         {
             _strapTuner.ProfileHint = _strapEngine.ActiveProfileKind;
-            _strapTuner.Tick();
+            _ = _strapTuner.TickAsync(); // v1.9: Win32 process work off the UI thread
 
             // Phase 3: read the servers from the client logs, then update Discord. Runs even
             // while hidden in the tray, so presence stays live.
@@ -1996,11 +1996,27 @@ public partial class Form1
             string uptime = info.StartTime.HasValue ? SessionHistoryManager.FormatUptime(nowLocal - info.StartTime.Value) : "--";
             string cpu = info.CpuPercent < 0 ? "--" : info.CpuPercent.ToString("0.0");
 
-            int index = dgvStrapClients.Rows.Add(info.Pid, info.Alias == null ? "(untracked)" : YtzName(info.Alias),
-                (info.IsMain ? "Main" : "Alt") + (info.InBootGrace ? " · boot" : string.Empty),
+            // v1.9: Solo Strap launches are protected Main clients: a gold MAIN badge.
+            string role = info.IsSoloMain ? "★ MAIN" : (info.IsMain ? "Main" : "Alt");
+            int index = dgvStrapClients.Rows.Add(info.Pid,
+                info.Alias == null ? (info.IsSoloMain ? "Solo Strap" : "(untracked)") : YtzName(info.Alias),
+                role + (info.InBootGrace ? " · boot" : string.Empty),
                 info.WorkingSetMb.ToString("N0"), cpu, uptime, region, info.Priority);
             dgvStrapClients.Rows[index].Tag = info;
-            foreach (DataGridViewCell cell in dgvStrapClients.Rows[index].Cells) cell.ToolTipText = "Tuner: " + state;
+            foreach (DataGridViewCell cell in dgvStrapClients.Rows[index].Cells)
+            {
+                cell.ToolTipText = info.IsSoloMain
+                    ? "Protected Main (Solo Strap): never purged, throttled, minimized, tiled or muted."
+                    : "Tuner: " + state;
+            }
+
+            if (info.IsSoloMain)
+            {
+                DataGridViewCell badge = dgvStrapClients.Rows[index].Cells["colStrapRole"];
+                badge.Style.ForeColor = StrapPalette.DefaultAccent;
+                badge.Style.SelectionForeColor = StrapPalette.DefaultAccent;
+                badge.Style.Font = StrapFonts.BodySemibold;
+            }
         }
 
         int height = S(_strapSettings.CompactRows ? 22 : 28);
@@ -2291,7 +2307,7 @@ public partial class Form1
         }
         else
         {
-            _strapTuner.Tick();
+            _ = _strapTuner.TickAsync();
             lblStatus.Text = "Process tuner on.";
         }
 
@@ -3219,7 +3235,7 @@ public partial class Form1
             "•  Phase 8: Anti-AFK loop (F8), webhook alerts, server filters, tray actions, privacy.\n" +
             "•  Phase 9: skyboxes, cursor && sound slots, render tuner, Auto-Cycle, client health, pins.\n" +
             "•  Phase 10: 10 color designs, Roblox logo && UI tint, branded Roblox windows.\n" +
-            "•  v1.2–v1.8: installer, HUD, Sound Studio, self-healing theme, safe updates.",
+            "•  v1.2–v1.9: installer, HUD, safe updates, isolated client, game profiles.",
             16, 46, 438, muted: true, StrapFonts.Small, height: 236);
 
         // ---- Phase 4: Config Backup ----

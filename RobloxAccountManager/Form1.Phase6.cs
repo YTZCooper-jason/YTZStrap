@@ -359,9 +359,13 @@ public partial class Form1
 
     private HashSet<int> YtzMainPids()
     {
-        return new HashSet<int>(_processes.GetTrackedClients()
+        var pids = new HashSet<int>(_processes.GetTrackedClients()
             .Where(c => c.IsMain && !c.Exited && c.Pid > 0)
             .Select(c => c.Pid));
+
+        // v1.9: Solo Strap launches (and Solo browser links) are protected Main clients.
+        pids.UnionWith(ProcessTuner.GetProtectedMainPids());
+        return pids;
     }
 
     private async Task YtzArrangeAsync(WindowLayout layout)
@@ -433,19 +437,43 @@ public partial class Form1
         RefreshYtzWindowStatus();
     }
 
+    private int _ytzMuteBusy;
+
     private void YtzMuteTimer_Tick(object? sender, EventArgs e)
     {
         BackgroundAltMuter? muter = _ytzMuter;
         if (muter == null || !muter.Enabled) return;
+        if (Interlocked.Exchange(ref _ytzMuteBusy, 1) == 1) return;
 
+        // v1.9: only the in-memory Main set is read here; the process list, the foreground check
+        // and the Core Audio pass run on a thread-pool worker, so the UI message pump never waits
+        // on them during Alt-Tab.
+        HashSet<int> mainPids;
         try
         {
-            muter.Update(YtzMainPids(), WindowArranger.GetRobloxPids());
+            mainPids = YtzMainPids();
         }
         catch
         {
-            // Never break the UI timer.
+            Interlocked.Exchange(ref _ytzMuteBusy, 0);
+            return;
         }
+
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                muter.Update(mainPids, WindowArranger.GetRobloxPids());
+            }
+            catch
+            {
+                // Never break the mute loop.
+            }
+            finally
+            {
+                Interlocked.Exchange(ref _ytzMuteBusy, 0);
+            }
+        });
     }
 
     private async Task YtzUnmuteAllAsync()

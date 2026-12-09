@@ -991,6 +991,7 @@ public partial class Form1
         var menu = new ContextMenuStrip();
         FillYtzSwitchItems(menu.Items);
         menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add("Join Friend / Player…", null, (_, _) => PromptYtzJoinPlayer()); // v1.9
         menu.Items.Add("Fast Cookie Importer…", null, async (_, _) => await ShowYtzCookieImporterAsync());
         menu.Items.Add("Manage Accounts…", null, (_, _) => NavigateStrapPage(0, 1));
         ThemeManager.ApplyMenuTheme(menu, ThemeManager.IsDark);

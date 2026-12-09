@@ -1181,7 +1181,16 @@ public sealed class ClientThemeSyncManager : IDisposable
         {
             // v1.7: a stale single-design tint (e.g. Teal) goes back to neutral first.
             byte[] neutral = ClientThemeHealing.NeutralizeStaleTint(bytes, staleDesign) ?? bytes;
-            return TintPng(neutral, tint) ?? (ReferenceEquals(neutral, bytes) ? null : neutral);
+            byte[]? tinted = TintPng(neutral, tint) ?? (ReferenceEquals(neutral, bytes) ? null : neutral);
+
+            // v1.9: Roblox's cursor loader expects the exact vanilla size in 32bppArgb PNG.
+            if (tinted != null && CursorTexture.IsCursorRel(rel))
+            {
+                Size? size = CursorTexture.TryReadSize(bytes);
+                tinted = CursorTexture.NormalizePng(tinted, size);
+            }
+
+            return tinted;
         }
 
         return null;
@@ -1784,12 +1793,11 @@ public sealed class ClientThemeSyncManager : IDisposable
         try
         {
             if (!Directory.Exists(BackupRoot)) return;
-            string versions = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Roblox", "Versions");
             foreach (string folder in Directory.GetDirectories(BackupRoot))
             {
                 string hash = Path.GetFileName(folder);
                 if (string.Equals(hash, currentHash, StringComparison.OrdinalIgnoreCase)) continue;
-                if (Directory.Exists(Path.Combine(versions, hash))) continue;
+                if (IsolatedClientManager.VersionFolderExists(hash)) continue; // v1.9: stock or isolated
                 Directory.Delete(folder, recursive: true);
             }
         }

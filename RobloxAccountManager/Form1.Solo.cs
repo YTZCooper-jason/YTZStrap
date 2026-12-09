@@ -154,6 +154,9 @@ public partial class Form1
     {
         bool solo = IsStrapSoloMode;
 
+        // v1.9: every client a Solo launch starts is the protected Main client.
+        RobloxLauncher.SoloMainLaunches = solo;
+
         if (_strapEngine != null)
         {
             _strapEngine.ProfileOverride = solo
@@ -548,7 +551,7 @@ public partial class Form1
     /// then RobloxPlayerBeta starts the Roblox app (--app). Falls back to the registered
     /// roblox-player: handler when the player is not found.
     /// </summary>
-    private void StartStrapDefaultClient()
+    private async void StartStrapDefaultClient()
     {
         if (LiveClientGuard.BackgroundTuneDisabled)
         {
@@ -558,18 +561,27 @@ public partial class Form1
 
         try
         {
+            // v1.9: the isolated YTZStrap client, cloned / refreshed on a worker first.
+            lblStatus.Text = "Preparing the YTZStrap client…";
+            IsolatedSyncResult sync = await Task.Run(IsolatedClientManager.EnsureSynced);
+            if (IsDisposed) return;
+
+            RobloxLauncher.SetPlaceContext(0); // Main context: the Main FastFlags and no place pack.
             InputCoordinator.NotifyClientLaunching(10);
 
-            string? player = RobloxLauncher.FindRobloxPlayerBetaPath();
+            string? player = sync.PlayerPath;
             if (player != null)
             {
-                Process.Start(new ProcessStartInfo
+                using Process? started = Process.Start(new ProcessStartInfo
                 {
                     FileName = player,
                     Arguments = "--app",
                     WorkingDirectory = Path.GetDirectoryName(player) ?? string.Empty,
                     UseShellExecute = false
-                })?.Dispose();
+                });
+
+                // v1.9: a cookie-less Solo launch is the protected Main client too.
+                if (started != null && IsStrapSoloMode) ProcessTuner.ProtectMainPid(started.Id, "Solo default client");
 
                 lblStatus.Text = "Started the Roblox app with the Single-Account Main FastFlags and Mods.";
                 return;
@@ -599,6 +611,8 @@ public partial class Form1
     private void UpdateStrapSoloJoinPill()
     {
         if (pillStrapSoloJoin == null) return;
+
+        if (YtzShowPlayerPill(txtStrapSoloJoin, pillStrapSoloJoin)) return; // v1.9: @username
 
         QuickJoinInput parsed = QuickJoinParser.Parse(txtStrapSoloJoin.Text, StrapSoloFallbackPlaceId);
         (string text, Color color) = parsed.Kind switch
@@ -634,6 +648,14 @@ public partial class Form1
 
             await LaunchSingleWithUiAsync(account, target);
             RefreshStrapSoloHome();
+            return;
+        }
+
+        // v1.9: Join a player without an account: the player's server when Roblox shares it,
+        // otherwise their profile (where Join is one click).
+        if (PlayerJoiner.ParsePlayerReference(txtStrapSoloJoin.Text, requirePrefix: true) != null)
+        {
+            await JoinYtzPlayerWithoutAccountAsync(txtStrapSoloJoin, pillStrapSoloJoin);
             return;
         }
 
@@ -716,17 +738,28 @@ public partial class Form1
 
         if (_strapMods != null && DateTime.UtcNow - _strapSoloModsCheckedUtc > TimeSpan.FromSeconds(5) && !_strapModsBusy)
         {
+            // v1.9: the status walks the Mods folder and hashes files; off the UI thread so the
+            // cursor never hitches while Solo Home refreshes.
             _strapSoloModsCheckedUtc = DateTime.UtcNow;
-            try
+            AssetModManager mods = _strapMods;
+            Task.Run(() =>
             {
-                ModStatus status = _strapMods.GetStatus();
-                _strapSoloModsText = (_strapMods.ModsEnabled ? "On" : "Off") + "  ·  " + status.ModFileCount +
-                                     " mod file(s)  ·  applied: " + status.AppliedProfile;
-            }
-            catch (Exception ex)
+                try
+                {
+                    ModStatus status = mods.GetStatus();
+                    return (mods.ModsEnabled ? "On" : "Off") + "  ·  " + status.ModFileCount +
+                           " mod file(s)  ·  applied: " + status.AppliedProfile;
+                }
+                catch (Exception ex)
+                {
+                    return "Status unavailable (" + ex.Message + ")";
+                }
+            }).ContinueWith(task =>
             {
-                _strapSoloModsText = "Status unavailable (" + ex.Message + ")";
-            }
+                if (IsDisposed || !task.IsCompletedSuccessfully) return;
+                _strapSoloModsText = task.Result;
+                lblStrapSoloMods.Text = _strapSoloModsText;
+            }, TaskScheduler.FromCurrentSynchronizationContext());
         }
 
         lblStrapSoloMods.Text = _strapSoloModsText;

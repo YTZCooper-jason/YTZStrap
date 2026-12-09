@@ -1027,8 +1027,60 @@ public sealed class ProcessHelper : IDisposable
     /// </summary>
     private HashSet<int> GetMainPids()
     {
-        return new HashSet<int>(
+        // v1.9: an eco pass running on a worker uses the snapshot taken on the UI thread.
+        EcoSnapshot? snapshot = t_ecoSnapshot;
+        if (snapshot != null) return new HashSet<int>(snapshot.MainPids);
+
+        var pids = new HashSet<int>(
             _tracked.Values.Where(t => t.IsMain && !t.Exited).Select(t => t.Pid));
+
+        // v1.9: Solo Strap launches (and Solo browser links) are protected Main clients too.
+        pids.UnionWith(ProcessTuner.GetProtectedMainPids());
+        return pids;
+    }
+
+    // =====================================================================
+    // v1.9: Eco passes off the UI thread
+    // =====================================================================
+
+    /// <summary>v1.9: what an eco pass needs from the tracked clients, captured on the UI thread.</summary>
+    public sealed record EcoSnapshot(HashSet<int> MainPids, HashSet<int> TrackedPids, Dictionary<int, string> AliasByPid, HashSet<int> VerificationPids);
+
+    [ThreadStatic]
+    private static EcoSnapshot? t_ecoSnapshot;
+
+    private readonly object _ecoGate = new();
+
+    /// <summary>v1.9: call on the UI thread, then hand the result to RunEcoPassWithSnapshot on a worker.</summary>
+    public EcoSnapshot CaptureEcoSnapshot()
+    {
+        var tracked = _tracked.Values.Where(t => !t.Exited && t.Pid > 0).ToList();
+        return new EcoSnapshot(
+            GetMainPids(),
+            new HashSet<int>(tracked.Select(t => t.Pid)),
+            tracked.GroupBy(t => t.Pid).ToDictionary(g => g.Key, g => g.First().Alias),
+            new HashSet<int>(tracked.Where(t => t.NeedsHumanVerification).Select(t => t.Pid)));
+    }
+
+    /// <summary>
+    /// v1.9: EnableEcoModeAndPurgeMemory on a thread-pool worker (priority, EcoQoS, affinity,
+    /// window shrinking and EmptyWorkingSet never block the WinForms message pump). Uses only the
+    /// snapshot for tracked-client data. One pass at a time.
+    /// </summary>
+    public EcoResult RunEcoPassWithSnapshot(EcoSnapshot snapshot, bool useIdlePriority = false)
+    {
+        lock (_ecoGate)
+        {
+            t_ecoSnapshot = snapshot;
+            try
+            {
+                return EnableEcoModeAndPurgeMemory(useIdlePriority);
+            }
+            finally
+            {
+                t_ecoSnapshot = null;
+            }
+        }
     }
     /// <summary>
     /// Every running RobloxPlayerBeta process that has a main window, with its process id, in
@@ -1553,7 +1605,8 @@ public sealed class ProcessHelper : IDisposable
                     }
 
                     // v2.8: never minimize a window waiting on a human verification challenge.
-                    if (IsPidAwaitingHumanVerification(pid))
+                    // v1.9: nor a protected Main client (Solo Strap launch).
+                    if (IsPidAwaitingHumanVerification(pid) || ProcessTuner.IsProtectedMain(pid))
                     {
                         return;
                     }
@@ -2705,17 +2758,26 @@ public sealed class ProcessHelper : IDisposable
         }
 
         HashSet<int> mainPids = GetMainPids();
+        EcoSnapshot? snapshot = t_ecoSnapshot; // v1.9: set when this runs on a worker
 
-        var trackedPids = new HashSet<int>(
-            _tracked.Values.Where(t => !t.Exited).Select(t => t.Pid));
+        var trackedPids = snapshot != null
+            ? new HashSet<int>(snapshot.TrackedPids)
+            : new HashSet<int>(_tracked.Values.Where(t => !t.Exited).Select(t => t.Pid));
 
         // v2.6: PID -> alias, so each tracked window gets its account's stable compact size.
         var aliasByPid = new Dictionary<int, string>();
-        foreach (TrackedClient client in _tracked.Values)
+        if (snapshot != null)
         {
-            if (!client.Exited && client.Pid > 0)
+            foreach (KeyValuePair<int, string> pair in snapshot.AliasByPid) aliasByPid[pair.Key] = pair.Value;
+        }
+        else
+        {
+            foreach (TrackedClient client in _tracked.Values)
             {
-                aliasByPid[client.Pid] = client.Alias;
+                if (!client.Exited && client.Pid > 0)
+                {
+                    aliasByPid[client.Pid] = client.Alias;
+                }
             }
         }
 
@@ -3446,13 +3508,11 @@ public sealed class ProcessHelper : IDisposable
                         continue;
                     }
 
+                    // v1.9: Main clients (tracked Main and Solo Strap launches) are strictly
+                    // skipped: no working-set purge and no cap, so their pages stay resident
+                    // and Windows input dispatch is never stalled by EmptyWorkingSet.
                     if (mainPids.Contains(pid))
                     {
-                        if (PurgeWorkingSet(process, false))
-                        {
-                            purged++;
-                        }
-
                         continue;
                     }
 
@@ -3552,8 +3612,16 @@ public sealed class ProcessHelper : IDisposable
     /// </summary>
     public int DisableEcoMode()
     {
-        _ecoActive = false;
-        if (LiveClientGuard.BackgroundTuneDisabled) return 0; // Phase 9: nothing was changed.
+        lock (_ecoGate) // v1.9: after a running worker pass
+        {
+            _ecoActive = false;
+            if (LiveClientGuard.BackgroundTuneDisabled) return 0; // Phase 9: nothing was changed.
+            return DisableEcoModeCore();
+        }
+    }
+
+    private int DisableEcoModeCore()
+    {
 
         HashSet<int> mainPids = GetMainPids();
         IntPtr allCores = GetAllCoresMask();
@@ -3633,6 +3701,22 @@ public sealed class ProcessHelper : IDisposable
     /// </summary>
     public void UpdateForegroundBoost()
     {
+        // v1.9: an eco pass on a worker owns the eco bookkeeping; the UI thread never waits for
+        // it (that pass runs this boost itself first).
+        if (!Monitor.TryEnter(_ecoGate)) return;
+
+        try
+        {
+            UpdateForegroundBoostCore();
+        }
+        finally
+        {
+            Monitor.Exit(_ecoGate);
+        }
+    }
+
+    private void UpdateForegroundBoostCore()
+    {
         try
         {
             DateTime now = DateTime.UtcNow;
@@ -3646,13 +3730,12 @@ public sealed class ProcessHelper : IDisposable
 
             // v2.8: a client waiting on a human verification challenge stays at full speed
             // (EcoQoS off, Normal priority, no cap) even while you click elsewhere.
-            foreach (TrackedClient client in _tracked.Values)
+            IEnumerable<int> verifying = (IEnumerable<int>?)t_ecoSnapshot?.VerificationPids ??
+                                         _tracked.Values.Where(c => !c.Exited && c.NeedsHumanVerification && c.Pid > 0).Select(c => c.Pid).ToList();
+            foreach (int verifyingPid in verifying)
             {
-                if (!client.Exited && client.NeedsHumanVerification && client.Pid > 0)
-                {
-                    _lastForegroundUtc[client.Pid] = now;
-                    BoostForegroundProcess(client.Pid);
-                }
+                _lastForegroundUtc[verifyingPid] = now;
+                BoostForegroundProcess(verifyingPid);
             }
 
             // Forget processes that have not been in the foreground for a minute.

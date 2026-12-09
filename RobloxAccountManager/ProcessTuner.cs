@@ -1,7 +1,10 @@
 ﻿// === PART 1 OF 2: START ===
+using System.Collections.Concurrent;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using System.Text;
+using System.Text.Json;
 
 namespace RobloxAccountManager;
 
@@ -31,6 +34,9 @@ public sealed record TunedClientInfo(int Pid, string? Alias, bool IsMain, long W
 
     /// <summary>Phase 9: CPU use since the previous tick, % of the whole machine (-1 on the first sample).</summary>
     public double CpuPercent { get; init; } = -1;
+
+    /// <summary>v1.9: launched from Solo Strap (or a browser link in Solo mode): a protected Main client.</summary>
+    public bool IsSoloMain { get; init; }
 }
 
 /// <summary>
@@ -146,13 +152,209 @@ public sealed class ProcessTuner : IDisposable
         _processes = processes ?? throw new ArgumentNullException(nameof(processes));
     }
 
-    // ---------- Main entry ----------
+    // ---------- v1.9: protected Main-PID set ----------
 
     /// <summary>
-    /// One maintenance pass. Call every few seconds from the UI thread (for example a 5 s
-    /// WinForms timer). Never throws.
+    /// v1.9: how long after the foreground window changed (Alt-Tab, a new client taking focus)
+    /// no affinity change and no working-set trim runs, so Windows input dispatch is never
+    /// stalled during the switch.
+    /// </summary>
+    public const int ForegroundSettleSeconds = 2;
+
+    private const string ProtectedMainFileName = "main_pids.json";
+    private static readonly ConcurrentDictionary<int, ProtectedMainEntry> ProtectedMain = new();
+    private static readonly object ProtectedMainFileLock = new();
+    private static DateTime _protectedMainReadUtc = DateTime.MinValue;
+    private static DateTime _protectedMainFileWriteUtc = DateTime.MinValue;
+
+    private sealed class ProtectedMainEntry
+    {
+        public int Pid { get; set; }
+        public DateTime StartUtc { get; set; }
+        public string Source { get; set; } = string.Empty;
+    }
+
+    /// <summary>
+    /// v1.9: StrapData\main_pids.json, shared with the browser-link (roblox-player:) process so a
+    /// Solo browser launch is protected by the running app too. Set once at startup.
+    /// </summary>
+    public static string? ProtectedMainStateFolder { get; set; }
+
+    /// <summary>
+    /// v1.9: records pid as a protected Main client (Solo Strap launches, Solo browser links). The
+    /// tuner, Auto Eco-Purge, auto-minimize, window tiling and Auto-Mute all skip it: full
+    /// Normal/High priority, every core, no EcoQoS, no working-set cap or trim, full volume and a
+    /// normal window. The process start time is kept, so a reused PID is never protected by mistake.
+    /// </summary>
+    public static void ProtectMainPid(int pid, string source)
+    {
+        if (pid <= 0) return;
+
+        var entry = new ProtectedMainEntry { Pid = pid, StartUtc = TryGetStartUtc(pid) ?? DateTime.MinValue, Source = source };
+        ProtectedMain[pid] = entry;
+        PersistProtectedMain();
+    }
+
+    /// <summary>v1.9: true when pid was launched as a protected (Solo / Main-tagged) client and is still that process.</summary>
+    public static bool IsProtectedMain(int pid)
+    {
+        if (pid <= 0) return false;
+        RefreshProtectedMain();
+        return ProtectedMain.ContainsKey(pid);
+    }
+
+    /// <summary>v1.9: every live protected Main PID.</summary>
+    public static HashSet<int> GetProtectedMainPids()
+    {
+        RefreshProtectedMain();
+        return new HashSet<int>(ProtectedMain.Keys);
+    }
+
+    private static DateTime? TryGetStartUtc(int pid)
+    {
+        try
+        {
+            using Process process = Process.GetProcessById(pid);
+            return process.StartTime.ToUniversalTime();
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    /// <summary>At most once a second: merges the shared file and forgets processes that are gone.</summary>
+    private static void RefreshProtectedMain()
+    {
+        DateTime now = DateTime.UtcNow;
+        lock (ProtectedMainFileLock)
+        {
+            if ((now - _protectedMainReadUtc).TotalSeconds < 1) return;
+            _protectedMainReadUtc = now;
+        }
+
+        string? path = ProtectedMainPath;
+        try
+        {
+            if (path != null && File.Exists(path))
+            {
+                DateTime written = File.GetLastWriteTimeUtc(path);
+                if (written != _protectedMainFileWriteUtc)
+                {
+                    _protectedMainFileWriteUtc = written;
+                    List<ProtectedMainEntry>? shared = JsonSerializer.Deserialize<List<ProtectedMainEntry>>(File.ReadAllText(path));
+                    foreach (ProtectedMainEntry entry in shared ?? new List<ProtectedMainEntry>())
+                    {
+                        if (entry.Pid > 0) ProtectedMain.TryAdd(entry.Pid, entry);
+                    }
+                }
+            }
+        }
+        catch
+        {
+            // The in-memory set still works.
+        }
+
+        bool removed = false;
+        foreach (ProtectedMainEntry entry in ProtectedMain.Values.ToList())
+        {
+            DateTime? start = TryGetStartUtc(entry.Pid);
+            bool alive = start.HasValue && (entry.StartUtc == DateTime.MinValue || Math.Abs((start.Value - entry.StartUtc).TotalSeconds) < 2);
+            if (!alive && ProtectedMain.TryRemove(entry.Pid, out _)) removed = true;
+        }
+
+        if (removed) PersistProtectedMain();
+    }
+
+    private static string? ProtectedMainPath =>
+        ProtectedMainStateFolder == null ? null : Path.Combine(ProtectedMainStateFolder, ProtectedMainFileName);
+
+    private static void PersistProtectedMain()
+    {
+        string? path = ProtectedMainPath;
+        if (path == null) return;
+
+        lock (ProtectedMainFileLock)
+        {
+            try
+            {
+                // Merge with what another YTZStrap process wrote, keeping only live processes.
+                var merged = new Dictionary<int, ProtectedMainEntry>();
+                if (File.Exists(path))
+                {
+                    foreach (ProtectedMainEntry e in JsonSerializer.Deserialize<List<ProtectedMainEntry>>(File.ReadAllText(path)) ?? new List<ProtectedMainEntry>())
+                    {
+                        if (e.Pid > 0 && TryGetStartUtc(e.Pid) is DateTime s && (e.StartUtc == DateTime.MinValue || Math.Abs((s - e.StartUtc).TotalSeconds) < 2)) merged[e.Pid] = e;
+                    }
+                }
+
+                foreach (ProtectedMainEntry e in ProtectedMain.Values) merged[e.Pid] = e;
+
+                Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+                string temp = path + ".tmp";
+                File.WriteAllText(temp, JsonSerializer.Serialize(merged.Values.ToList()), new UTF8Encoding(false));
+                File.Move(temp, path, overwrite: true);
+                _protectedMainFileWriteUtc = File.GetLastWriteTimeUtc(path);
+            }
+            catch
+            {
+                // In memory only this time.
+            }
+        }
+    }
+
+    // ---------- Main entry ----------
+
+    private readonly object _gate = new();
+    private int _tickBusy;
+    private int _lastForegroundPid;
+    private DateTime _lastForegroundChangeUtc = DateTime.MinValue;
+
+    /// <summary>
+    /// One maintenance pass on the calling thread. Prefer TickAsync from the UI thread. Never throws.
     /// </summary>
     public void Tick()
+    {
+        if (_disposed) return;
+        Dictionary<int, TrackedClient> tracked = SnapshotTracked();
+        lock (_gate) TickCore(tracked);
+    }
+
+    /// <summary>
+    /// v1.9: one maintenance pass with every Win32 process query (priority, affinity, EcoQoS,
+    /// EmptyWorkingSet) on a thread-pool worker, so the WinForms message pump never blocks during
+    /// WM_ACTIVATEAPP / Alt-Tab. The tracked-client snapshot is taken on the calling (UI) thread.
+    /// A pass that is still running is not started twice. Never throws.
+    /// </summary>
+    public Task TickAsync()
+    {
+        if (_disposed || Interlocked.Exchange(ref _tickBusy, 1) == 1) return Task.CompletedTask;
+
+        Dictionary<int, TrackedClient> tracked;
+        try
+        {
+            tracked = SnapshotTracked();
+        }
+        catch
+        {
+            Interlocked.Exchange(ref _tickBusy, 0);
+            return Task.CompletedTask;
+        }
+
+        return Task.Run(() =>
+        {
+            try
+            {
+                lock (_gate) TickCore(tracked);
+            }
+            finally
+            {
+                Interlocked.Exchange(ref _tickBusy, 0);
+            }
+        });
+    }
+
+    private void TickCore(Dictionary<int, TrackedClient> tracked)
     {
         if (_disposed) return;
 
@@ -163,9 +365,18 @@ public sealed class ProcessTuner : IDisposable
             processes = Process.GetProcessesByName(RobloxProcessName);
             DateTime now = DateTime.UtcNow;
 
-            Dictionary<int, TrackedClient> tracked = SnapshotTracked();
             int foregroundPid = GetForegroundRobloxPid();
             if (foregroundPid != 0) _lastForegroundUtc[foregroundPid] = now;
+
+            // v1.9: the foreground just changed (Alt-Tab / a client taking focus): no affinity
+            // change and no trim this pass, so the switch is never stalled.
+            if (foregroundPid != _lastForegroundPid)
+            {
+                _lastForegroundPid = foregroundPid;
+                _lastForegroundChangeUtc = now;
+            }
+
+            bool settling = (now - _lastForegroundChangeUtc).TotalSeconds < ForegroundSettleSeconds;
 
             var live = new List<Process>();
             long totalBytes = 0;
@@ -205,7 +416,7 @@ public sealed class ProcessTuner : IDisposable
             if (mode != CurrentTuningMode && CurrentTuningMode != ProcessTuningMode.Off)
             {
                 // A mode change starts from a clean slate.
-                RestoreAll(live);
+                RestoreAll(live, tracked);
             }
 
             CurrentTuningMode = mode;
@@ -214,7 +425,7 @@ public sealed class ProcessTuner : IDisposable
             {
                 if (!Enabled && (_priorityTouched.Count > 0 || _affinityTouched.Count > 0 || _throttleTouched.Count > 0))
                 {
-                    RestoreAll(live);
+                    RestoreAll(live, tracked);
                 }
 
                 Clients = BuildRows(live, tracked);
@@ -224,7 +435,7 @@ public sealed class ProcessTuner : IDisposable
 
             bool ecoActive = _processes.EcoModeEnabled;
             bool trimDue = mode == ProcessTuningMode.MultiAltFarming && EnablePeriodicTrim && !ecoActive &&
-                           now >= _nextTrimUtc;
+                           now >= _nextTrimUtc && !settling;
             long trimmedBytes = 0;
             int trimmedCount = 0;
 
@@ -243,7 +454,7 @@ public sealed class ProcessTuner : IDisposable
                 if (IsInBootGrace(process)) continue;
 
                 tracked.TryGetValue(pid, out TrackedClient? client);
-                bool isMain = client?.IsMain == true;
+                bool isMain = client?.IsMain == true || IsProtectedMain(pid); // v1.9: Solo launches
                 bool protectedClient = IsForegroundOrRecent(pid, now) || client?.NeedsHumanVerification == true;
 
                 if (mode == ProcessTuningMode.SingleAccountMain)
@@ -273,7 +484,11 @@ public sealed class ProcessTuner : IDisposable
 
                 SetPriority(process, pid, UseIdlePriorityForAlts ? ProcessPriorityClass.Idle : ProcessPriorityClass.BelowNormal);
 
-                if (ReserveCoresForMain)
+                if (settling)
+                {
+                    // v1.9: no affinity change while the foreground switch settles.
+                }
+                else if (ReserveCoresForMain)
                 {
                     IntPtr mask = GetAltAffinityMask(ReservedCoreCount);
                     if (mask != IntPtr.Zero) SetAffinity(process, pid, mask);
@@ -339,11 +554,12 @@ public sealed class ProcessTuner : IDisposable
         Process[] processes = Array.Empty<Process>();
         long savedBytes = 0;
         int trimmed = 0;
+        Dictionary<int, TrackedClient> tracked = SnapshotTracked();
+        Monitor.Enter(_gate);
 
         try
         {
             processes = Process.GetProcessesByName(RobloxProcessName);
-            Dictionary<int, TrackedClient> tracked = SnapshotTracked();
             DateTime now = DateTime.UtcNow;
             int foregroundPid = GetForegroundRobloxPid();
             if (foregroundPid != 0) _lastForegroundUtc[foregroundPid] = now;
@@ -356,6 +572,7 @@ public sealed class ProcessTuner : IDisposable
                     int pid = process.Id;
 
                     if (tracked.TryGetValue(pid, out TrackedClient? client) && client.IsMain) continue;
+                    if (IsProtectedMain(pid)) continue; // v1.9: Solo / Main-tagged clients are never trimmed
                     if (IsInBootGrace(process) || IsForegroundOrRecent(pid, now)) continue;
 
                     long saved = TrimProcess(process);
@@ -377,6 +594,7 @@ public sealed class ProcessTuner : IDisposable
         }
         finally
         {
+            Monitor.Exit(_gate);
             foreach (Process process in processes)
             {
                 process.Dispose();
@@ -395,21 +613,25 @@ public sealed class ProcessTuner : IDisposable
         if (LiveClientGuard.BackgroundTuneDisabled) return;
 
         Process[] processes = Array.Empty<Process>();
+        Dictionary<int, TrackedClient> tracked = SnapshotTracked();
 
-        try
+        lock (_gate)
         {
-            processes = Process.GetProcessesByName(RobloxProcessName);
-            RestoreAll(processes.ToList());
-        }
-        catch
-        {
-            // Ignore.
-        }
-        finally
-        {
-            foreach (Process process in processes)
+            try
             {
-                process.Dispose();
+                processes = Process.GetProcessesByName(RobloxProcessName);
+                RestoreAll(processes.ToList(), tracked);
+            }
+            catch
+            {
+                // Ignore.
+            }
+            finally
+            {
+                foreach (Process process in processes)
+                {
+                    process.Dispose();
+                }
             }
         }
     }
@@ -581,7 +803,7 @@ public sealed class ProcessTuner : IDisposable
         _affinityTouched.Remove(pid);
     }
 
-    private void RestoreAll(List<Process> live)
+    private void RestoreAll(List<Process> live, Dictionary<int, TrackedClient> tracked)
     {
         foreach (Process process in live)
         {
@@ -597,7 +819,8 @@ public sealed class ProcessTuner : IDisposable
             }
 
             // Eco Mode owns alts it has handled; leave its settings in place.
-            bool ecoOwned = _processes.EcoModeEnabled && !IsTrackedMain(pid);
+            bool ecoOwned = _processes.EcoModeEnabled &&
+                            !(tracked.TryGetValue(pid, out TrackedClient? owner) && owner.IsMain) && !IsProtectedMain(pid);
 
             if (_priorityTouched.Contains(pid) && !ecoOwned)
             {
@@ -624,18 +847,6 @@ public sealed class ProcessTuner : IDisposable
                 if (ecoOwned) _throttleTouched.Remove(pid);
                 else ResetPowerThrottling(process, pid);
             }
-        }
-    }
-
-    private bool IsTrackedMain(int pid)
-    {
-        try
-        {
-            return _processes.GetTrackedClients().Any(c => c.Pid == pid && c.IsMain && !c.Exited);
-        }
-        catch
-        {
-            return false;
         }
     }
 
@@ -760,7 +971,8 @@ public sealed class ProcessTuner : IDisposable
                     priority = "?";
                 }
 
-                bool isMain = client?.IsMain == true;
+                bool soloMain = IsProtectedMain(pid); // v1.9
+                bool isMain = client?.IsMain == true || soloMain;
 
                 // Phase 9: read-only health figures (start time and CPU since the last tick).
                 DateTime? started = null;
@@ -786,7 +998,7 @@ public sealed class ProcessTuner : IDisposable
 
                 rows.Add(new TunedClientInfo(pid, client?.Alias, isMain,
                     process.WorkingSet64 / (1024 * 1024), priority, IsInBootGrace(process),
-                    ecoActive && !isMain) { StartTime = started, CpuPercent = cpu });
+                    ecoActive && !isMain) { StartTime = started, CpuPercent = cpu, IsSoloMain = soloMain });
             }
             catch
             {

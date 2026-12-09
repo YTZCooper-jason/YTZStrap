@@ -26,6 +26,18 @@ public sealed record RobloxProtocolArgs(
     string? RobloxLocale,
     string? GameLocale)
 {
+    /// <summary>v1.9: the PlaceId in placelauncherurl (placeId=...), or 0.</summary>
+    public long PlaceId
+    {
+        get
+        {
+            System.Text.RegularExpressions.Match m = System.Text.RegularExpressions.Regex.Match(PlaceLauncherUrl ?? string.Empty,
+                @"[?&]placeId=(\d{1,19})", System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+            return m.Success && long.TryParse(m.Groups[1].Value, System.Globalization.NumberStyles.None,
+                System.Globalization.CultureInfo.InvariantCulture, out long id) ? id : 0;
+        }
+    }
+
     /// <summary>A website Play click this launcher can start itself.</summary>
     public bool IsPlay =>
         string.Equals(LaunchMode, "play", StringComparison.OrdinalIgnoreCase) &&
@@ -311,7 +323,7 @@ public static class BootstrapLauncher
             // v1.7: the saved handler is only used while it still works: not another YTZStrap /
             // older manager command, and its RobloxPlayerBeta.exe still exists (a Roblox update
             // deletes the old version folder). Otherwise Roblox's current player takes it back.
-            string? official = RobloxLauncher.FindRobloxPlayerBetaPath();
+            string? official = RobloxLauncher.FindVanillaRobloxPlayerBetaPath(); // v1.9: always the stock client
             if (previous != null && (IsStrapCommand(previous) || !CommandTargetExists(previous))) previous = null;
             if (previous == null && official != null)
             {
@@ -461,6 +473,9 @@ public static class BootstrapLauncher
     /// </summary>
     public static int RunProtocolLaunch(string uri)
     {
+        // v1.9: Solo browser launches are recorded where the running app sees them.
+        ProcessTuner.ProtectedMainStateFolder = DataFolder;
+
         // Phase 9: the splash uses the saved accent theme (set before any window exists).
         try
         {
@@ -518,16 +533,27 @@ public static class BootstrapLauncher
             BootstrapOutcome outcome = await RunWithSplashAsync(null, "Bootstrapper  ·  Roblox.com  ·  Single-Account Main",
                 async (splash, ct) =>
                 {
-                    // 1. Client.
+                    // v1.9: the place of this link, so the per-place Flag Pack and the Per-Game
+                    // Profile apply (Main context: browser launches are Single-Account Main).
+                    long placeId = args.PlaceId;
+                    RobloxLauncher.SetPlaceContext(placeId);
+
+                    // 1. Client: v1.9 the isolated YTZStrap copy (cloned from stock once per
+                    // Roblox version); stock Roblox is never modified.
                     splash.SetStep(0, StepCheckClient);
-                    string? exe = await Task.Run(RobloxLauncher.FindRobloxPlayerBetaPath, ct);
+                    splash.SetStatus("Preparing the YTZStrap client…");
+                    IsolatedSyncResult sync = await Task.Run(IsolatedClientManager.EnsureSynced, ct);
+                    string? exe = sync.PlayerPath;
+                    Log(sync.Note);
 
                     if (exe == null)
                     {
-                        splash.SetStatus("Roblox is not installed: handing over to the Roblox installer…");
+                        splash.SetStatus(RobloxLauncher.FindVanillaRobloxPlayerBetaPath() == null
+                            ? "Roblox is not installed: handing over to the Roblox installer…"
+                            : "The YTZStrap client could not be prepared: opening stock Roblox instead…");
                         splash.LockCancel();
                         if (!ForwardToRoblox(args.RawUri, out string forwardNote)) throw new InvalidOperationException(forwardNote);
-                        Log("No client found; forwarded to Roblox.");
+                        Log("No YTZStrap client; forwarded to Roblox.");
                         return;
                     }
 
@@ -562,7 +588,10 @@ public static class BootstrapLauncher
                         UseShellExecute = false
                     });
 
-                    Log("Started " + exe + " for a browser launch.");
+                    // v1.9: in Solo Strap a browser link is the protected Main client.
+                    if (started != null && IsSoloModeSaved()) ProcessTuner.ProtectMainPid(started.Id, "Solo browser link");
+
+                    Log("Started " + exe + " for a browser launch" + (placeId > 0 ? " (place " + placeId + ")" : string.Empty) + ".");
                 });
 
             if (outcome == BootstrapOutcome.Cancelled)
@@ -588,6 +617,20 @@ public static class BootstrapLauncher
         }
 
         return code;
+    }
+
+    /// <summary>v1.9: whether the saved app mode is Solo Strap.</summary>
+    private static bool IsSoloModeSaved()
+    {
+        try
+        {
+            StrapSettings settings = StrapSettings.Load(Path.Combine(DataFolder, StrapSettings.FileName));
+            return string.Equals(settings.AppMode, Form1.AppModeSolo, StringComparison.OrdinalIgnoreCase);
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     /// <summary>
@@ -637,7 +680,10 @@ public static class BootstrapLauncher
             {
                 Enabled = settings.ClientThemeSync
             };
-            theme.SetDesign(Color.FromArgb(settings.AccentArgb));
+
+            // v1.9: a Per-Game Profile's color theme wins for its game.
+            GameProfile? profile = GameProfileManager.FindSaved(DataFolder, RobloxLauncher.CurrentLaunch?.PlaceId ?? 0);
+            theme.SetDesign(profile?.ThemeColor ?? Color.FromArgb(settings.AccentArgb));
             ClientThemeResult themeResult = theme.EnsureForLaunch("browser launch");
             if (themeResult.Tinted + themeResult.Restored + themeResult.Failed > 0) notes.Add(themeResult.Note);
         }
@@ -660,11 +706,15 @@ public static class BootstrapLauncher
         var notes = new List<string>();
         StrapSettings settings = StrapSettings.Load(Path.Combine(DataFolder, StrapSettings.FileName));
 
+        // v1.9: a Per-Game Profile's skybox wins for its game.
+        GameProfile? profile = GameProfileManager.FindSaved(DataFolder, RobloxLauncher.CurrentLaunch?.PlaceId ?? 0);
+        string skyPreset = profile != null && profile.Skybox.Length > 0 ? profile.Skybox : settings.SelectedSkybox;
+
         try
         {
-            using var sky = new SkyboxManager(DataFolder) { SelectedPreset = settings.SelectedSkybox };
+            using var sky = new SkyboxManager(DataFolder) { SelectedPreset = skyPreset };
             SkyApplyResult skyResult = sky.EnsureSelectedApplied("browser launch");
-            notes.Add(skyResult.NothingToDo ? "Skybox: " + settings.SelectedSkybox : skyResult.Note);
+            notes.Add(skyResult.NothingToDo ? "Skybox: " + skyPreset : skyResult.Note);
         }
         catch (Exception ex)
         {
@@ -682,6 +732,7 @@ public static class BootstrapLauncher
                     ProfileOverride = FlagProfileOverride.ForceMain
                 };
 
+                engine.PrepareOverlayForCurrentLaunch(); // v1.9: the per-place Flag Pack of this link's game
                 FlagSyncResult result = engine.SyncNow("browser launch", 1, settings.SyncNativeFpsCap);
                 notes.Add(result.Success ? "FastFlags: SingleAccountMain (" + result.FlagsWritten + " flags)" : result.Note);
             }
@@ -718,7 +769,8 @@ public static class BootstrapLauncher
                 return true;
             }
 
-            string? player = RobloxLauncher.FindRobloxPlayerBetaPath();
+            // v1.9: a forwarded link goes to the untouched stock client (Roblox's own behavior).
+            string? player = RobloxLauncher.FindVanillaRobloxPlayerBetaPath();
             if (player != null)
             {
                 Process.Start(new ProcessStartInfo

@@ -37,7 +37,7 @@ public sealed class RobloxWindowBrander : IDisposable
     private const int ICON_BIG = 1;
     private const uint SMTO_ABORTIFHUNG = 0x0002;
     private const uint SMTO_NORMAL = 0x0000;
-    private const uint MessageTimeoutMs = 500;
+    private const uint MessageTimeoutMs = WindowArranger.WindowQueryTimeoutMs; // v1.9: 100 ms (was 500)
     private const uint WM_SETTEXT = 0x000C;
     public const int LaunchGraceSeconds = 20;  // v1.8
     public const int MaxTitleSends = 3;        // v1.8

@@ -175,7 +175,12 @@ public sealed class CrosshairDesigner : DiskSwapManager
     {
         CrosshairDesign d = Design;
         using Bitmap bitmap = RenderReticle(d, ResolveColor(d));
-        bitmap.Save(output, ImageFormat.Png);
+
+        // v1.9: exactly the vanilla cursor's pixel size (64x64 / 32x32 ...) in 32bppArgb PNG.
+        using var encoded = new MemoryStream();
+        bitmap.Save(encoded, ImageFormat.Png);
+        Size? size = CursorTexture.TryReadSize(File.Exists(vanilla) ? File.ReadAllBytes(vanilla) : null);
+        File.WriteAllBytes(output, CursorTexture.NormalizePng(encoded.ToArray(), size));
     }
 
     /// <summary>Draws a design on a transparent 64 x 64 canvas, centred (Roblox centres cursor images).</summary>
@@ -272,4 +277,97 @@ public sealed class CrosshairDesigner : DiskSwapManager
     }
 
     public static string ToHex(Color c) => "#" + c.R.ToString("X2") + c.G.ToString("X2") + c.B.ToString("X2");
+}
+
+/// <summary>
+/// v1.9: the exact native cursor texture format. Roblox's cursor loader expects
+/// ArrowCursor.png, ArrowFarCursor.png and MouseLockedCursor.png (content\textures\ and
+/// content\textures\Cursors\KeyboardMouse\) at the vanilla file's pixel size (64x64 / 32x32) as
+/// 8-bit RGBA (32bppArgb) PNGs. A texture of another size or format makes the loader fall back,
+/// which showed up as the cursor hitching on launch. Every cursor YTZStrap writes (Mods quick
+/// slots, the crosshair designer and the Roblox UI tint) goes through NormalizePng.
+/// </summary>
+public static class CursorTexture
+{
+    public const int DefaultSize = 64;
+
+    private static readonly HashSet<string> CursorFiles = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "ArrowCursor.png", "ArrowFarCursor.png", "MouseLockedCursor.png"
+    };
+
+    /// <summary>True for a cursor texture path (relative to the version or content folder).</summary>
+    public static bool IsCursorRel(string rel) =>
+        CursorFiles.Contains(Path.GetFileName(rel)) ||
+        rel.Replace('/', '\\').Contains(@"textures\Cursors\", StringComparison.OrdinalIgnoreCase) &&
+        rel.EndsWith(".png", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>The pixel size of a PNG, or null when it cannot be read.</summary>
+    public static Size? TryReadSize(byte[]? png)
+    {
+        if (png == null || png.Length == 0 || !DdsCodec.IsPng(png)) return null;
+        try
+        {
+            using var stream = new MemoryStream(png);
+            using Image image = Image.FromStream(stream, false, false);
+            return image.Size;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    public static Size? TryReadSize(string path)
+    {
+        try
+        {
+            return File.Exists(path) ? TryReadSize(File.ReadAllBytes(path)) : null;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// png re-encoded as a 32bppArgb PNG of exactly size (the vanilla cursor's size; the image's
+    /// own size when null), scaled with high-quality bicubic filtering and transparent padding.
+    /// Returns png unchanged when it already matches or cannot be decoded.
+    /// </summary>
+    public static byte[] NormalizePng(byte[] png, Size? size)
+    {
+        try
+        {
+            using var input = new MemoryStream(png);
+            using var source = new Bitmap(input);
+            Size target = size is { Width: > 0, Height: > 0 } s ? s : source.Size;
+
+            if (source.Size == target && source.PixelFormat == PixelFormat.Format32bppArgb) return png;
+
+            using var output = new Bitmap(target.Width, target.Height, PixelFormat.Format32bppArgb);
+            output.SetResolution(96, 96);
+            using (Graphics g = Graphics.FromImage(output))
+            {
+                g.Clear(Color.Transparent);
+                g.CompositingMode = CompositingMode.SourceOver;
+                g.CompositingQuality = CompositingQuality.HighQuality;
+                g.InterpolationMode = source.Size == target ? InterpolationMode.NearestNeighbor : InterpolationMode.HighQualityBicubic;
+                g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                g.SmoothingMode = SmoothingMode.None;
+
+                using var attributes = new ImageAttributes();
+                attributes.SetWrapMode(WrapMode.TileFlipXY); // no dark fringe at the edges
+                g.DrawImage(source, new Rectangle(0, 0, target.Width, target.Height), 0, 0, source.Width, source.Height, GraphicsUnit.Pixel, attributes);
+            }
+
+            using var encoded = new MemoryStream();
+            output.Save(encoded, ImageFormat.Png);
+            return encoded.ToArray();
+        }
+        catch
+        {
+            return png;
+        }
+    }
 }

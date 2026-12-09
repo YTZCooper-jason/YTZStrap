@@ -190,6 +190,11 @@ public partial class Form1
         problems += await Check(new SniperFiltersDialog(filters, () => { }), "Window - Sniper Filters");
         problems += await Check(new SquadRoutinesDialog(SquadRoutineManager.Templates(), new[] { "Farm", "Main" }, DescribeYtzRoutineGroup), "Window - Squad Routines");
         problems += await Check(new WhatsNewDialog(AppBrand.Version), "Window - What's New");
+
+        // v1.9: the Per-Game Profiles editor, on an empty scratch manager (nothing is read or saved).
+        var demoProfiles = new GameProfileManager(Path.Combine(folder, "demo-game-profiles"));
+        problems += await Check(new GameProfilesDialog(demoProfiles, new[] { "Competitive", "Grind" }, new[] { "Vanilla", "Sunset" },
+            new[] { ("Demo Obby", 1818L) }, (_, _) => { }), "Window - Per-Game Profiles (v1.9)");
         return problems;
     }
 

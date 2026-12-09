@@ -32,12 +32,17 @@
 - **Crash log (v1.7):** unexpected errors are saved to `StrapData\crash.log` with personal paths removed.
 - **Safe self-update (v1.8):** "Launch Now" closes YTZStrap first; a small hidden helper then verifies the SHA-256 again, swaps in `Updates\YTZStrap-update.exe` and starts the new version, so the running program file is never replaced while it is open.
 - **Flicker-free launches (v1.8):** the HUD sets "always on top" once instead of every second, the browser-launch splash steps aside as soon as Roblox starts, and window branding waits 20 s after a client starts and never repeats the same title or icon change.
+- **Isolated YTZStrap client (v1.9):** YTZStrap clones the newest Roblox version into `%LocalAppData%\YTZStrap\Client\version-xxxx` (NTFS hardlinks for the big binaries, real copies of the content folders) and applies FastFlags, mods, sky, theme, fonts, crosshair and sounds only there. The stock Roblox folder, Roblox's own launcher and its updates always stay 100% vanilla. Old copies are pruned, and a one-time clean-up (also under Client Health > **Clean Stock Roblox**) restores anything v1.8 changed in stock.
+- **Solo launches are always Main (v1.9):** every client a Solo launch starts (Solo Home, pins, the hopper/sniper, browser links in Solo mode, the cookie-less default client) is protected: Eco-Purge, the tuner, auto-minimize, tiling and auto-mute never touch it. The Live Clients grid marks it with a gold **★ MAIN** badge.
+- **Smooth cursor (v1.9):** timer work (tuner, eco pass, auto-mute, window queries) runs off the UI thread, window queries time out after 100 ms on a busy game window, no affinity change, trim or audio sweep runs right after you switch windows, and every cursor texture keeps Roblox's exact size (64x64 / 32x32) as a 32-bit RGBA PNG.
+- **Join Friend / Player (v1.9):** type `@username` (or a UserId / profile link) into Quick-Join, or use Accounts ▾ > Join Friend / Player…. YTZStrap finds the player with Roblox's Users and Presence APIs and joins their server.
+- **Per-Game Profiles (v1.9):** bind a Flag Pack, Skybox and Color Theme to a PlaceId (Render & Profiles > Game Profiles…, saved in `StrapData\game_profiles.json`). They switch on automatically when that game launches.
 - **Multi-account tools:** staggered group launch, Quick-Join, window grids, Auto-Rejoin, Anti-AFK, a process tuner, server tracking, Discord Rich Presence and webhook alerts.
 - **Install and updates:** a single-file exe, a step-by-step first-run installer, a clean uninstaller, and an opt-in updater: a gold banner tells you about a new release, and nothing downloads until you choose to.
 
 ## Download and install
 
-1. Download **`YTZStrap-v<version>.Installer.exe`** (for example `YTZStrap-v1.8.Installer.exe`) from the
+1. Download **`YTZStrap-v<version>.Installer.exe`** (for example `YTZStrap-v1.9.Installer.exe`) from the
    [latest release](https://github.com/YTZCooper-jason/YTZStrap/releases/latest). It's a single
    standalone file, and you **don't need to install .NET**.
 2. Run it. On the first run the installer offers to:
@@ -114,17 +119,17 @@ installer.
 
 ### Publishing a release (so the updater finds it)
 
-1. Bump `<Version>`, `<AssemblyVersion>`, `<FileVersion>` (`1.8.0.0`) and `<InformationalVersion>`
-   (`1.8`) in `RobloxAccountManager.csproj`. Every title, badge, the installer, the updater and the
+1. Bump `<Version>`, `<AssemblyVersion>`, `<FileVersion>` (`1.9.0.0`) and `<InformationalVersion>`
+   (`1.9`) in `RobloxAccountManager.csproj`. Every title, badge, the installer, the updater and the
    tray read the version from there.
 2. Run `dotnet publish -c Release`. Besides the normal publish folder, this writes
-   `YTZStrap-v1.8.Installer.exe` to `Desktop\YTZStrap-Release\` and `OneDrive\Desktop\YTZStrap-Release\`,
+   `YTZStrap-v1.9.Installer.exe` to `Desktop\YTZStrap-Release\` and `OneDrive\Desktop\YTZStrap-Release\`,
    and removes older `YTZStrap*.exe` files there. It also writes a ready-to-paste `RELEASE_NOTES.md`
    next to it: the version header, the changes from `RELEASE_CHANGES.md` (edit that file before each
    release), the file size and SHA-256, and installation instructions. (Change the folders with
    `-p:YtzReleaseExportDirs="<a>;<b>"`, or turn this off with `-p:YtzSkipReleaseExport=true`.)
-3. Create a release on https://github.com/YTZCooper-jason/YTZStrap/releases/new tagged **`v1.8`**
-   and attach **`YTZStrap-v1.8.Installer.exe`**. The updater accepts any `.exe` asset whose name starts with
+3. Create a release on https://github.com/YTZCooper-jason/YTZStrap/releases/new tagged **`v1.9`**
+   and attach **`YTZStrap-v1.9.Installer.exe`**. The updater accepts any `.exe` asset whose name starts with
    `YTZStrap`. Paste `RELEASE_NOTES.md` as the release description: YTZStrap shows it in the update window.
 
 ## Command-line options

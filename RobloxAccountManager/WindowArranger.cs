@@ -50,7 +50,7 @@ public static class WindowArranger
 
                     GetWindowThreadProcessId(hWnd, out uint pid);
                     if (!robloxPids.Contains((int)pid)) return true;
-                    if (GetWindowTextLength(hWnd) == 0) return true;
+                    if (GetWindowTextLengthSafe(hWnd) == 0) return true; // v1.9: never blocks on a hung client
 
                     GetWindowRect(hWnd, out RECT r);
                     long area = (long)Math.Max(1, r.Right - r.Left) * Math.Max(1, r.Bottom - r.Top);
@@ -117,6 +117,14 @@ public static class WindowArranger
         if (LiveClientGuard.BackgroundTuneDisabled) return new ArrangeResult(0, 0, 0);
 
         List<RobloxClientWindow> windows = FindRobloxWindows(mainPids);
+
+        // v1.9: a protected Solo Strap Main client keeps its normal window: grids and cascades
+        // leave it alone (Main + side alts still gives it the main area).
+        if (layout != WindowLayout.MainSideAlts)
+        {
+            windows = windows.Where(w => !ProcessTuner.IsProtectedMain(w.Pid)).ToList();
+        }
+
         if (windows.Count == 0 || area.Width <= 0 || area.Height <= 0) return new ArrangeResult(0, windows.Count, 0);
 
         try
@@ -323,8 +331,25 @@ public static class WindowArranger
     [DllImport("user32.dll")]
     private static extern IntPtr GetWindow(IntPtr hWnd, uint command);
 
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-    private static extern int GetWindowTextLength(IntPtr hWnd);
+    private const uint WM_GETTEXTLENGTH = 0x000E;
+    private const uint SMTO_ABORTIFHUNG = 0x0002;
+
+    /// <summary>v1.9: window queries never wait more than this on another process.</summary>
+    public const uint WindowQueryTimeoutMs = 100;
+
+    /// <summary>
+    /// v1.9: WM_GETTEXTLENGTH through SendMessageTimeout (SMTO_ABORTIFHUNG, 100 ms): a hung or
+    /// busy Roblox window can never block the caller. 0 when it does not answer in time.
+    /// </summary>
+    public static int GetWindowTextLengthSafe(IntPtr hWnd)
+    {
+        return SendMessageTimeoutW(hWnd, WM_GETTEXTLENGTH, IntPtr.Zero, IntPtr.Zero, SMTO_ABORTIFHUNG, WindowQueryTimeoutMs, out IntPtr length) != IntPtr.Zero
+            ? (int)Math.Min(int.MaxValue, Math.Max(0, length.ToInt64()))
+            : 0;
+    }
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern IntPtr SendMessageTimeoutW(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam, uint flags, uint timeout, out IntPtr result);
 
     [DllImport("user32.dll")]
     private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);
@@ -411,8 +436,20 @@ public sealed class BackgroundAltMuter : IDisposable
     }
 
     /// <summary>
-    /// Call about twice a second from the UI thread. mainPids = the tracked Main client(s).
-    /// A Core Audio pass runs when the audible set changes, and every 2 seconds for new sessions.
+    /// v1.9: a Core Audio sweep never runs while the foreground window is changing (Alt-Tab, a new
+    /// client taking focus): the foreground must be stable this long first, because synchronous
+    /// audio-session calls during the switch stall Windows input dispatch (the cursor freeze).
+    /// </summary>
+    public const int ForegroundSettleMilliseconds = 1500;
+
+    private int _lastSeenForeground;
+    private DateTime _foregroundChangedUtc = DateTime.MinValue;
+
+    /// <summary>
+    /// Call about twice a second, from a worker thread (v1.9; one call at a time). mainPids = the
+    /// Main client(s), protected Solo launches included: they are always audible.
+    /// A Core Audio pass runs when the audible set changes, and every 2 seconds for new sessions,
+    /// but never while the foreground window is still settling after a switch.
     /// </summary>
     public void Update(ISet<int> mainPids, ISet<int> robloxPids)
     {
@@ -420,6 +457,15 @@ public sealed class BackgroundAltMuter : IDisposable
         if (!_enabled || _disposed || LiveClientGuard.BackgroundTuneDisabled) return;
 
         int foreground = WindowArranger.GetForegroundPid();
+        DateTime nowUtc = DateTime.UtcNow;
+        if (foreground != _lastSeenForeground)
+        {
+            _lastSeenForeground = foreground;
+            _foregroundChangedUtc = nowUtc;
+        }
+
+        if ((nowUtc - _foregroundChangedUtc).TotalMilliseconds < ForegroundSettleMilliseconds) return;
+
         if (foreground != 0 && robloxPids.Contains(foreground)) _lastActivePid = foreground;
         if (_lastActivePid != 0 && !robloxPids.Contains(_lastActivePid)) _lastActivePid = 0;
 
@@ -438,17 +484,15 @@ public sealed class BackgroundAltMuter : IDisposable
         _lastPassUtc = now;
         var roblox = new HashSet<int>(robloxPids);
 
-        _ = Task.Run(() =>
+        // v1.9: already on a worker thread (MTA): run the pass here.
+        try
         {
-            try
-            {
-                if (_enabled && !_disposed) ApplyPass(audible, roblox);
-            }
-            finally
-            {
-                Interlocked.Exchange(ref _busy, 0);
-            }
-        });
+            if (_enabled && !_disposed) ApplyPass(audible, roblox);
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _busy, 0);
+        }
     }
 
     /// <summary>Unmutes every Roblox audio session (also ones muted elsewhere). Never throws.</summary>

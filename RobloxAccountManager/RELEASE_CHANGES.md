@@ -1,19 +1,23 @@
 ## What's new
 
-### Fixed
-- **No more crash when an update restarts YTZStrap.** Clicking "Launch YTZStrap vX.Y Now" could end with a `FileNotFoundException` for `System.Text.Encoding.CodePages`, because the running program file was replaced while it was still open. YTZStrap now closes first; a small hidden helper then waits for it to exit, checks the update's SHA-256 again, swaps the file (with retries if Windows still holds it) and starts the new version.
-- The release-notes viewer in the update window is now a plain text box, so closing it can no longer trigger the same crash.
-- If the swap cannot finish (for example antivirus keeps the file locked), the previous version starts again and the update stays ready to retry. Details are written to `Updates\update-swap.log`.
-- **Less black-screen flicker when launching or Alt-Tabbing Roblox:**
-  - The Session HUD no longer re-applies "always on top" every second. It is set once when the HUD opens, and the HUD only repaints when what it shows changes.
-  - The Play-on-Roblox.com splash leaves the always-on-top layer as soon as Roblox starts and closes the moment Roblox's window appears.
-  - Roblox window branding (title and icon) waits until a client has been running for 20 seconds. It sends the title at most 3 times and the icon once per color design, never repeats an identical change, and never waits on a busy game window.
-- **YTZStrap no longer pulls itself in front of other windows:** sub-tabs, buttons and sliders only take keyboard focus when YTZStrap is already the active window.
+### Isolated YTZStrap client
+- YTZStrap now runs its own copy of Roblox: the newest stock version is cloned to `%LocalAppData%\YTZStrap\Client\version-xxxx`. Large binaries are NTFS hardlinks (a plain copy if hardlinks are not possible). `content`, `ExtraContent`, `PlatformContent` and `ClientSettings` are real copies.
+- FastFlags, mods, skybox, the UI theme, loading screen, fonts, crosshair, cursors, sounds and the Potato Stripper are applied **only to that copy**. The stock Roblox folder, Roblox's own launcher and its updates always see 100% vanilla files.
+- Every YTZStrap launch starts the isolated client: Solo, Multi-Alt, Squad Routines, the Server Sniper and browser `roblox-player:` links. When a new Roblox version arrives it is cloned automatically and older copies are pruned (never one that is running).
+- One-time clean-up: on the first start, YTZStrap offers to restore anything v1.8 changed in the stock folder from its SHA-256-verified backups. You can run it any time from Client Health > **Clean Stock Roblox**.
+- The uninstaller deletes `%LocalAppData%\YTZStrap\Client` and gives `roblox-player:` back to stock Roblox.
 
-### Improved
-- Every release now ships with these ready-to-paste release notes, including the file's SHA-256.
+### Solo launches are always Main
+- Every client a Solo launch starts is protected as Main: Solo Home, pinned experiences, the hopper/sniper, browser links in Solo mode and the cookie-less default client. Eco-Purge, the process tuner, auto-minimize, tiling and auto-mute never touch it.
+- The Live Clients grid marks it with a gold **★ MAIN** badge.
 
-### From v1.7
-- Self-healing Roblox UI theme when switching colors (e.g. Teal to Gold), full vanilla restore on uninstall, the YTZ logo following your color design, and `StrapData\crash.log` (personal paths removed).
+### Fixed: cursor freezing / hitching
+- The tuner, eco pass and auto-mute timers now do their Win32 and audio work off the UI thread. Window-title queries time out after 100 ms instead of waiting on a busy game window.
+- No affinity change, working-set trim or audio sweep runs in the first seconds after you switch windows.
+- Custom cursors (ArrowCursor, ArrowFarCursor, MouseLockedCursor) are always written at Roblox's exact size (64x64 / 32x32) as 32-bit RGBA PNGs. This covers Mods quick slots, the crosshair designer and the UI tint.
 
-> Updating from v1.7: v1.7's updater uses its old swap one last time, so an error box may appear as v1.7 closes. Close it: v1.8 is already installed and starting. Every update after v1.8 uses the new helper.
+### New
+- **Join Friend / Player:** type `@username` (or a UserId or profile link) into Quick-Join, or use Accounts ▾ > Join Friend / Player…. YTZStrap finds the player through Roblox's Users and Presence APIs and joins their server. When Roblox does not share the server, it uses Roblox's own follow join.
+- **Per-Game Profiles:** bind a Flag Pack, Skybox and Color Theme to a PlaceId (Render & Profiles > Game Profiles…, saved in `StrapData\game_profiles.json`). They switch on automatically when that game launches, including from browser links.
+
+> Updating from v1.8: on the first start YTZStrap prepares its client copy (a few seconds; hardlinks use almost no extra disk space) and asks once whether to clean the stock Roblox folder.

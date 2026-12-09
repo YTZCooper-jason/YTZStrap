@@ -159,6 +159,12 @@ public partial class Form1
         bindAdd.Click += (_, _) => AddYtzBinding();
         bindRemove.Click += (_, _) => RemoveYtzBinding();
 
+        // v1.9: Per-Game Profiles (Flag Pack + Skybox + Color Theme per PlaceId).
+        StrapButton gameProfiles = AddStrapButton(bind, "Game Profiles…", 286, 94, 168, StrapButton.ButtonKind.Secondary);
+        gameProfiles.Click += (_, _) => ShowYtzGameProfiles();
+        _strapTips?.SetToolTip(gameProfiles,
+            "Bind a Flag Pack, Skybox and Color Theme to a game (StrapData\\" + GameProfileManager.FileName + "): applied automatically when it launches.");
+
         lstYtzBindings = new ListBox
         {
             Location = new Point(S(16), S(138)),
@@ -202,8 +208,16 @@ public partial class Form1
 
         btnYtzRepair = AddStrapButton(health, "Re-Verify & Repair Mods/Flags", 16, 278, 260);
         btnYtzRepair.Click += async (_, _) => await RepairYtzClientAsync();
+
+        // v1.9: puts v1.8 leftovers in the stock Roblox folder back to vanilla (one-time migration, on demand).
+        btnYtzCleanStock = AddStrapButton(health, "Clean Stock Roblox", 286, 278, 190, StrapButton.ButtonKind.Secondary);
+        btnYtzCleanStock.Click += async (_, _) => await CleanYtzStockRobloxAsync(ask: true);
+        _strapTips?.SetToolTip(btnYtzCleanStock,
+            "YTZStrap v1.9 mods only its own copy (%LocalAppData%\\YTZStrap\\Client). This restores any file an older version changed " +
+            "in the stock Roblox folder from its SHA-256-verified backup, so Roblox's own launcher stays vanilla.");
+
         lblYtzHealthStatus = AddStrapLabel(health, "Repairs what a Roblox update replaced: FastFlags, Mods, slots, the skybox and the Roblox UI theme.",
-            290, 286, 646, muted: true, StrapFonts.Small);
+            490, 280, 446, muted: true, StrapFonts.Small, height: 34);
         lblYtzHealthStatus.Tag = "dynamic";
     }
 
@@ -391,6 +405,9 @@ public partial class Form1
 
     private void StartYtzPhase9(string dataFolder)
     {
+        // v1.9: Per-Game Profiles pick the sky and theme before the Skybox / UI-theme hooks run.
+        StartYtzGameProfiles(dataFolder);
+
         _ytzSky = new SkyboxManager(dataFolder)
         {
             SelectedPreset = _strapSettings.SelectedSkybox,
@@ -734,9 +751,12 @@ public partial class Form1
         string installed;
         try
         {
-            DateTime created = Directory.GetCreationTime(folder);
+            // v1.9: when stock Roblox installed this version, and the isolated YTZStrap copy.
+            string stock = Path.GetDirectoryName(RobloxLauncher.FindVanillaRobloxPlayerBetaPath() ?? folder) ?? folder;
+            DateTime created = Directory.GetCreationTime(stock);
             installed = created.ToString("yyyy-MM-dd HH:mm", CultureInfo.CurrentCulture) + "  (" +
-                        SessionHistoryManager.FormatUptime(DateTime.Now - created) + " ago)";
+                        SessionHistoryManager.FormatUptime(DateTime.Now - created) + " ago)  ·  YTZStrap client: " +
+                        IsolatedClientManager.DescribeStatus();
         }
         catch
         {

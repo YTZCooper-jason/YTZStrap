@@ -504,7 +504,15 @@ public sealed class AssetModManager : IDisposable
             {
                 string destination = Path.Combine(SlotsFolder, rel);
                 Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
-                File.WriteAllBytes(destination, data);
+
+                // v1.9: a cursor is stored at exactly the vanilla texture's pixel size as a
+                // 32bppArgb PNG (Roblox's cursor loader format); sounds are copied as they are.
+                byte[] output = slot.Extension == ".png"
+                    ? CursorTexture.NormalizePng(data,
+                        (contentFolder.Length > 0 ? CursorTexture.TryReadSize(Path.Combine(contentFolder, rel)) : null)
+                        ?? new Size(CursorTexture.DefaultSize, CursorTexture.DefaultSize))
+                    : data;
+                File.WriteAllBytes(destination, output);
             }
 
             return true;
@@ -887,7 +895,18 @@ public sealed class AssetModManager : IDisposable
 
         try
         {
-            string sourceHash = HashFile(source);
+            // v1.9: a custom cursor is written at the vanilla texture's exact pixel size as a
+            // 32bppArgb PNG (Roblox's cursor loader format). The applied hash is that of the
+            // bytes actually written, so verification stays exact.
+            byte[]? normalized = null;
+            if (CursorTexture.IsCursorRel(target) && source.EndsWith(".png", StringComparison.OrdinalIgnoreCase))
+            {
+                byte[] raw = File.ReadAllBytes(source);
+                byte[] fixedPng = CursorTexture.NormalizePng(raw, CursorTexture.TryReadSize(target));
+                if (!ReferenceEquals(fixedPng, raw)) normalized = fixedPng;
+            }
+
+            string sourceHash = normalized != null ? Convert.ToHexString(SHA256.HashData(normalized)) : HashFile(source);
 
             if (File.Exists(target) && string.Equals(HashFile(target), sourceHash, StringComparison.Ordinal))
             {
@@ -896,7 +915,8 @@ public sealed class AssetModManager : IDisposable
             }
 
             Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-            File.Copy(source, target, overwrite: true);
+            if (normalized != null) File.WriteAllBytes(target, normalized);
+            else File.Copy(source, target, overwrite: true);
             entry.AppliedSha256 = sourceHash;
             changed = true;
             return FileOutcome.Done;
@@ -1371,12 +1391,6 @@ public sealed class AssetModManager : IDisposable
         {
             if (!Directory.Exists(BackupRoot)) return;
 
-            string[] versionRoots =
-            {
-                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Roblox", "Versions"),
-                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "Roblox", "Versions")
-            };
-
             foreach (string folder in Directory.GetDirectories(BackupRoot))
             {
                 string hash = Path.GetFileName(folder);
@@ -1386,7 +1400,7 @@ public sealed class AssetModManager : IDisposable
                 if (string.Equals(hash, SkyboxManager.BackupSubFolder, StringComparison.OrdinalIgnoreCase)) continue;
                 // Phase 10: ModsBackup\client_theme\ belongs to the ClientThemeSyncManager.
                 if (string.Equals(hash, ClientThemeSyncManager.BackupSubFolder, StringComparison.OrdinalIgnoreCase)) continue;
-                if (versionRoots.Any(root => Directory.Exists(Path.Combine(root, hash)))) continue;
+                if (IsolatedClientManager.VersionFolderExists(hash)) continue; // v1.9: stock or isolated
 
                 Directory.Delete(folder, recursive: true);
             }

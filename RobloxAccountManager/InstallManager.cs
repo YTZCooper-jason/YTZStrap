@@ -22,9 +22,10 @@ public sealed record InstallOptions(bool DesktopShortcut, bool StartMenuShortcut
 ///   YTZStrap.portable file next to the exe). Everything stays next to the exe as before.
 ///
 /// Uninstall (the About page button, or Apps &amp; features):
-///   1. vanilla Roblox first: the Roblox UI tint, the skybox and every modded content file are
-///      restored from their SHA-256-verified backups, and ClientAppSettings.json (the FastFlags
-///      YTZStrap wrote) is removed;
+///   1. vanilla Roblox first: v1.9 YTZStrap only modifies its own isolated client
+///      (%LocalAppData%\YTZStrap\Client\), which is deleted; the stock folder is checked once more
+///      and any v1.8 leftover (UI tint, skybox, modded content, ClientAppSettings.json) is restored
+///      from its SHA-256-verified backup;
 ///   2. roblox-player: goes back to Roblox, the shortcuts and the Apps &amp; features entry are
 ///      removed;
 ///   3. the installed exe is deleted after the process exits. Accounts, settings and backups are
@@ -631,9 +632,18 @@ public static class InstallManager
             }
         }
 
-        // 3. Vanilla Roblox first.
+        // 3. Vanilla Roblox first. v1.9: YTZStrap only ever modded its own isolated client, so
+        // that folder is simply deleted; the stock folder is checked once more (inside StockScope)
+        // so any v1.8 leftovers are put back from their verified backups too.
         Cursor.Current = Cursors.WaitCursor;
-        RestoreReport report = RestoreVanillaRoblox(BootstrapLauncher.DataFolder);
+        RestoreReport report;
+        using (IsolatedClientManager.StockScope())
+        {
+            report = RestoreVanillaRoblox(BootstrapLauncher.DataFolder);
+        }
+
+        string clientNote = IsolatedClientManager.RemoveAllClients();
+        report = report with { Text = report.Text + "\n" + clientNote };
         Cursor.Current = Cursors.Default;
 
         if (report.Problems > 0)
@@ -710,10 +720,14 @@ public static class InstallManager
         return true;
     }
 
-    private sealed record RestoreReport(int Problems, string Text);
+    internal sealed record RestoreReport(int Problems, string Text);
 
-    /// <summary>Puts every Roblox file YTZStrap changed back to its verified vanilla copy.</summary>
-    private static RestoreReport RestoreVanillaRoblox(string dataFolder)
+    /// <summary>
+    /// Puts every Roblox file YTZStrap changed back to its verified vanilla copy, in the folder
+    /// RobloxLauncher.FindRobloxPlayerBetaPath resolves (v1.9: the stock folder inside
+    /// IsolatedClientManager.StockScope, used by the uninstaller and the one-time clean-up).
+    /// </summary>
+    internal static RestoreReport RestoreVanillaRoblox(string dataFolder)
     {
         var lines = new List<string>();
         int problems = 0;
