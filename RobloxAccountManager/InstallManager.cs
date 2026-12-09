@@ -661,6 +661,20 @@ public static class InstallManager
 
         // 4. Protocol, shortcuts, Apps & features.
         var steps = new List<string> { report.Text };
+
+        // v2.1: Windows Optimization settings go back to their saved originals (one UAC prompt).
+        // If that does not finish, the backup is kept (never deleted with the data) for a retry.
+        if (WindowsOptimizer.HasBackup(BootstrapLauncher.DataFolder))
+        {
+            WinOptRunResult windows = WindowsOptimizer.Restore(BootstrapLauncher.DataFolder);
+            bool restored = windows.Ran && windows.Failed == 0 && !WindowsOptimizer.HasBackup(BootstrapLauncher.DataFolder);
+            steps.Add(restored
+                ? "Windows Optimization: " + windows.Message
+                : "Windows Optimization was not restored (" + windows.Message + "). Its backup is kept in " + BootstrapLauncher.DataFolder +
+                  "; reinstall " + AppBrand.Name + " and use Restore Windows Defaults.");
+            if (!restored) deleteData = false;
+        }
+
         steps.Add(BootstrapLauncher.UnregisterProtocol(out string protocol) ? "roblox-player: given back to Roblox." : protocol);
 
         bool installedCopy = IsRunningInstalled;

@@ -205,7 +205,7 @@ public partial class Form1
 {
     // ---------- Layout constants (96 DPI) ----------
 
-    private const int StrapSidebarWidth = 210;
+    private const int StrapSidebarWidth = 212; // v2.1: fits "Windows Optimization"
     private const int StrapHeaderHeight = 56;
     private const int StrapFooterHeight = 114;
     private const int StrapNavTop = 134; // Phase 7: below the Solo / Multi-Alt switcher and the profile pill.
@@ -273,6 +273,9 @@ public partial class Form1
 
         /// <summary>Phase 7: position in the Solo Strap sidebar (lower first).</summary>
         public int SoloOrder { get; set; }
+
+        /// <summary>v2.1: position in the Multi-Alt sidebar (null: the section index x 10).</summary>
+        public int? MultiOrder { get; set; }
 
         public List<(string Label, TabPage Page)> Pages { get; } = new();
         public int LastSubIndex { get; set; }
@@ -653,6 +656,7 @@ public partial class Form1
 
         // v2.0: Presets and Low Latency & Network pages, Reconnect Server, the current-preset pill.
         BuildYtzV20Pages();
+        BuildYtzV21Pages(); // v2.1: Windows Optimization
 
         foreach (TabPage page in tabMain.TabPages)
         {
@@ -827,6 +831,21 @@ public partial class Form1
         presets.Pages.Add(("Presets", tabYtzPresets));
         presets.Pages.Add(("Low Latency & Network", tabYtzLatency));
         _strapSections.Add(presets);
+
+        // v2.1 (appended: index 11): Windows Optimization, in both modes. Solo Strap: right under
+        // Presets; Multi-Alt: right under Performance (MultiOrder).
+        engine.SoloOrder = 3;
+        mods.SoloOrder = 4;
+        sessions.SoloOrder = 5;
+        appearance.SoloOrder = 6;
+        var windows = new StrapSection("Windows Optimization", "Network, scheduler, GPU priority and power plan tuning for Windows itself", "")
+        {
+            Modes = StrapAppModes.Both,
+            SoloOrder = 2,
+            MultiOrder = 25 // Performance is index 2 (20)
+        };
+        windows.Pages.Add(("Windows Optimization", tabYtzWinOpt));
+        _strapSections.Add(windows);
     }
 
     // Smallest default client area (96 DPI); grows when a page needs more.
@@ -907,6 +926,7 @@ public partial class Form1
         }
 
         if (solo) stacked = stacked.OrderBy(i => _strapSections[i].SoloOrder).ThenBy(i => i).ToList();
+        else stacked = stacked.OrderBy(i => _strapSections[i].MultiOrder ?? i * 10).ThenBy(i => i).ToList();
 
         int top = S(StrapNavTop);
         foreach (int i in stacked)
@@ -3260,7 +3280,7 @@ public partial class Form1
             "•  Phase 8: Anti-AFK loop (F8), webhook alerts, server filters, tray actions, privacy.\n" +
             "•  Phase 9: skyboxes, cursor && sound slots, render tuner, Auto-Cycle, client health, pins.\n" +
             "•  Phase 10: 10 color designs, Roblox logo && UI tint, branded Roblox windows.\n" +
-            "•  v1.2–v2.0: installer, HUD, isolated client, Presets, low latency.",
+            "•  v1.2–v2.1: installer, HUD, Presets, low latency, Windows tuning.",
             16, 46, 438, muted: true, StrapFonts.Small, height: 236);
 
         // ---- Phase 4: Config Backup ----

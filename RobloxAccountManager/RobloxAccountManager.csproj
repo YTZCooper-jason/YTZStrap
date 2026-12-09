@@ -59,15 +59,15 @@
     <Authors>YTZ / Cooper_jason</Authors>
     <Copyright>Copyright (C) 2026 YTZ / Cooper_jason. Built by YTZ / Cooper_jason. Licensed under GPL-3.0.</Copyright>
     <PackageLicenseExpression>GPL-3.0-only</PackageLicenseExpression>
-    <Version>2.0.0.0</Version>
-    <AssemblyVersion>2.0.0.0</AssemblyVersion>
-    <FileVersion>2.0.0.0</FileVersion>
-    <InformationalVersion>2.0</InformationalVersion>
+    <Version>2.1.0.0</Version>
+    <AssemblyVersion>2.1.0.0</AssemblyVersion>
+    <FileVersion>2.1.0.0</FileVersion>
+    <InformationalVersion>2.1</InformationalVersion>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
   </PropertyGroup>
 
-  <!-- v1.4-v2.0: every single-file publish is copied, named after the version
-       (YTZStrap-v2.0.Installer.exe, the name to attach to the GitHub release; run once, it offers
+  <!-- v1.4-v2.1: every single-file publish is copied, named after the version
+       (YTZStrap-v2.1.Installer.exe, the name to attach to the GitHub release; run once, it offers
        to install to %LocalAppData%\YTZStrap\YTZStrap.exe), to the release folders on
        the Desktop and the OneDrive Desktop. Older YTZStrap*.exe files in those folders
        (including the unversioned YTZStrap.exe that "publish -o <folder>" leaves there, and

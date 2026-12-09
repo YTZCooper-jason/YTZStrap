@@ -196,6 +196,7 @@ public partial class Form1
         var demoProfiles = new GameProfileManager(Path.Combine(folder, "demo-game-profiles"));
         problems += await Check(new GameProfilesDialog(demoProfiles, new[] { "Competitive", "Grind" }, new[] { "Vanilla", "Sunset" },
             new[] { ("Demo Obby", 1818L) }, (_, _) => { }), "Window - Per-Game Profiles (v1.9)");
+        problems += await Check(new WindowsOptimizationConsentDialog(), "Window - Windows Optimization Consent (v2.1)"); // shown only, never accepted
         return problems;
     }
 

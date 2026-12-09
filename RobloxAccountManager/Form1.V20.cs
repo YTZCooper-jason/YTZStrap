@@ -310,6 +310,7 @@ public partial class Form1
         };
 
         RefreshYtzPresetPills();
+        _ = RefreshYtzWinOptAsync(); // v2.1: the Windows Optimization pills (read-only)
     }
 
     private void TickYtzV20()

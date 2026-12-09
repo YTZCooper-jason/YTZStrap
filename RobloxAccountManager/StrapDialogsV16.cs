@@ -379,14 +379,14 @@ public sealed class WhatsNewDialog : StrapDialogBase
 {
     public static readonly IReadOnlyList<(string Title, string Text)> Highlights = new[]
     {
-        // v2.0 highlights.
-        ("Presets Tab", "1-click Competitive Pro, Potato Mode for All Alts, Maximum Graphics, AFK Grind, Clean Vanilla and Laptop Saver setups."),
-        ("Solo Game Boost", "High priority, no Windows power throttling and a 1 ms timer for your Solo game, plus one memory trim after loading."),
-        ("Live Server Ping", "Your real round trip to the game server, measured every 5 s, with the server's region and an age estimate."),
-        ("Upgraded F9 HUD", "Live ping, region, server age, boost status and session timer, with opacity and Compact / Standard scale."),
-        ("Reconnect Server", "Rejoin the exact server of your current or last session in one click from Solo Home."),
-        ("DNS & Network Check", "Benchmark Cloudflare, Google and Quad9 against your DNS, and a read-only check of Windows network throttling."),
-        ("Competitive Clarity Sounds", "Crisp, instant hit and damage cues with quiet movement audio, in Sound Pack Studio.")
+        // v2.1 highlights (with the v2.0 essentials).
+        ("Windows Optimization Tab", "Six standard Windows tweaks for lower latency and smoother frames, in both modes, with live Optimized / Windows Default pills."),
+        ("Consent First, Admin Only", "A clear dialog lists every change and needs your agreement; Windows then asks for Administrator (UAC) approval."),
+        ("1-Click Restore", "Your original Windows values and power plan are backed up first; Restore Windows Defaults (or uninstalling) puts them back."),
+        ("Network & Scheduler Tuning", "Network throttling off, Nagle batching off, MMCSS game priority and a foreground input quantum boost."),
+        ("No Background Capture, Full Power", "Game DVR background recording off and the Ultimate / High Performance power plan."),
+        ("Presets Tab", "1-click Competitive Pro, Potato Mode for All Alts, Maximum Graphics, AFK Grind, Clean Vanilla and Laptop Saver."),
+        ("Solo Game Boost & Live Ping", "High priority for your Solo game, live server ping and Reconnect Server on Solo Home.")
     };
 
     public WhatsNewDialog(string version)
