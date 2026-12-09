@@ -39,6 +39,9 @@
 - **Per-Game Profiles (v1.9):** bind a Flag Pack, Skybox and Color Theme to a PlaceId (Render & Profiles > Game Profiles…, saved in `StrapData\game_profiles.json`). They switch on automatically when that game launches.
 - **Windows Optimization tab (v2.1):** six standard, documented Windows tweaks in both modes, each with a live Optimized / Windows Default pill: network throttling off (NetworkThrottlingIndex 0xffffffff, SystemResponsiveness 10), Nagle batching off on active IPv4 adapters (TcpNoDelay / TcpAckFrequency 1), MMCSS Games task high GPU / CPU / I/O priority, Win32PrioritySeparation 38, background Game DVR capture off, and the Ultimate / High Performance power plan. These change Windows only: no Roblox file, memory or packet is touched.
 - **Consent, backup and 1-click restore (v2.1):** a consent dialog lists every change and needs your agreement, then Windows asks for Administrator (UAC) approval once. Your original values (including whether each existed) and power plan are saved to `StrapData\windows_system_backup.json` first; **Restore Windows Defaults**, or uninstalling YTZStrap, puts every one back exactly.
+- **Native elevated optimizer (v2.2):** Apply and Restore now run YTZStrap.exe itself with Administrator rights (`--win-opt-apply` / `--win-opt-restore`), writing the registry with .NET and calling `powercfg.exe` directly: no PowerShell. Every step is guarded, so pressing **Optimize Windows for Gaming (Admin)** again is safe, reuses an existing Ultimate Performance plan instead of creating duplicates, and never closes the window. With all six active the button reads **Re-Apply Windows Optimization (Admin)**.
+- **One clean version on disk (v2.2):** after an update or install, the previous `YTZStrap.exe.old`, any leftover `Updates\` files and older `YTZStrap-v*.Installer.exe` files in your Downloads folder are deleted right away.
+- **Always opens when clicked (v2.2):** starting YTZStrap while it is already running brings the existing window to the front, even from the tray. If that instance is frozen and doesn't answer within 1.5 s, it is closed and the new one starts.
 - **Presets tab (v2.0):** 1-click cards in both modes: Pure Performance & Low Latency (Competitive Pro), Potato Mode for All Alts, Maximum Graphics & Visuals, AFK Grind & Auto-Recovery, Clean Vanilla Safe Mode and Laptop & Battery Saver. A "Current Preset" pill shows on the Presets page and Solo Home.
 - **Solo Game Boost (v2.0, on by default):** your Solo / Main game gets High priority, no Windows power throttling (EcoQoS) and a 1 ms Windows timer while it runs, plus one gentle memory trim 25 s after launch (never mid-game). Alts are never boosted.
 - **Live server ping & server age (v2.0):** a TCP handshake to the game server every 5 s shows your real ping (e.g. `18 ms (Sydney, AU)`), falling back to Roblox's server-list average when the server filters it. The server age is a lower bound from when YTZStrap first saw that server.
@@ -52,7 +55,7 @@
 
 ## Download and install
 
-1. Download **`YTZStrap-v<version>.Installer.exe`** (for example `YTZStrap-v2.1.Installer.exe`) from the
+1. Download **`YTZStrap-v<version>.Installer.exe`** (for example `YTZStrap-v2.2.Installer.exe`) from the
    [latest release](https://github.com/YTZCooper-jason/YTZStrap/releases/latest). It's a single
    standalone file, and you **don't need to install .NET**.
 2. Run it. On the first run the installer offers to:
@@ -129,17 +132,17 @@ installer.
 
 ### Publishing a release (so the updater finds it)
 
-1. Bump `<Version>`, `<AssemblyVersion>`, `<FileVersion>` (`2.1.0.0`) and `<InformationalVersion>`
-   (`2.1`) in `RobloxAccountManager.csproj`. Every title, badge, the installer, the updater and the
+1. Bump `<Version>`, `<AssemblyVersion>`, `<FileVersion>` (`2.2.0.0`) and `<InformationalVersion>`
+   (`2.2`) in `RobloxAccountManager.csproj`. Every title, badge, the installer, the updater and the
    tray read the version from there.
 2. Run `dotnet publish -c Release`. Besides the normal publish folder, this writes
-   `YTZStrap-v2.1.Installer.exe` to `Desktop\YTZStrap-Release\` and `OneDrive\Desktop\YTZStrap-Release\`,
+   `YTZStrap-v2.2.Installer.exe` to `Desktop\YTZStrap-Release\` and `OneDrive\Desktop\YTZStrap-Release\`,
    and removes older `YTZStrap*.exe` files there. It also writes a ready-to-paste `RELEASE_NOTES.md`
    next to it: the version header, the changes from `RELEASE_CHANGES.md` (edit that file before each
    release), the file size and SHA-256, and installation instructions. (Change the folders with
    `-p:YtzReleaseExportDirs="<a>;<b>"`, or turn this off with `-p:YtzSkipReleaseExport=true`.)
-3. Create a release on https://github.com/YTZCooper-jason/YTZStrap/releases/new tagged **`v2.1`**
-   and attach **`YTZStrap-v2.1.Installer.exe`**. The updater accepts any `.exe` asset whose name starts with
+3. Create a release on https://github.com/YTZCooper-jason/YTZStrap/releases/new tagged **`v2.2`**
+   and attach **`YTZStrap-v2.2.Installer.exe`**. The updater accepts any `.exe` asset whose name starts with
    `YTZStrap`. Paste `RELEASE_NOTES.md` as the release description: YTZStrap shows it in the update window.
 
 ## Command-line options
@@ -151,6 +154,7 @@ installer.
 | `--solo` / `--multialt` | Starts in Solo Strap or Multi-Alt Manager mode. |
 | `--no-background-tune` | Never changes running Roblox clients and never launches Roblox (for automated checks). |
 | `--layout-audit=<folder>` | Screenshots and checks every page, writes a report and exits. |
+| `--win-opt-apply "<backup.json>"` / `--win-opt-restore "<backup.json>"` | Internal (v2.2): the elevated Windows Optimization helper the app starts itself through UAC. No window; it only accepts `windows_system_backup.json` and only writes the six documented Windows settings. |
 
 ## License and credit
 

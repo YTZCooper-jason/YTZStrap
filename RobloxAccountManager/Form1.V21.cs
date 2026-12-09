@@ -1,4 +1,4 @@
-// YTZStrap - Built by YTZ / Cooper_jason. Licensed under GPL-3.0 (see LICENSE).
+﻿// YTZStrap - Built by YTZ / Cooper_jason. Licensed under GPL-3.0 (see LICENSE).
 namespace RobloxAccountManager;
 
 /// <summary>
@@ -18,6 +18,26 @@ public partial class Form1
     private bool _ytzWinOptBusy;
     private bool _ytzWinOptRefreshing;
 
+    // v2.2: the primary button reads "Re-Apply" once all six optimizations are active.
+    private const string YtzWinOptApplyText = "Optimize Windows for Gaming (Admin)";
+    private const string YtzWinOptReapplyText = "Re-Apply Windows Optimization (Admin)";
+
+    /// <summary>v2.2 layout audit: both primary-button labels fit the button, whichever is showing.</summary>
+    private List<string> AuditYtzWinOptButtonLabels()
+    {
+        var found = new List<string>();
+        foreach (string text in new[] { YtzWinOptApplyText, YtzWinOptReapplyText })
+        {
+            int need = TextRenderer.MeasureText(text, btnYtzWinOptApply.Font, Size.Empty, TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix).Width + S(16);
+            if (need > btnYtzWinOptApply.Width)
+            {
+                found.Add("cut text: btnYtzWinOptApply needs " + need + " px, has " + btnYtzWinOptApply.Width + " (\"" + text + "\")");
+            }
+        }
+
+        return found;
+    }
+
     private void BuildYtzV21Pages()
     {
         tabYtzWinOpt = NewStrapPage("tabYtzWinOpt", "Windows Optimization");
@@ -31,18 +51,18 @@ public partial class Form1
 
         lblYtzWinOptNote = AddStrapLabel(banner,
             "Needs Administrator (UAC) approval. Your current settings are backed up first and come back in one click.",
-            16, 58, 424, muted: true, StrapFonts.Small, height: 40);
+            16, 58, 404, muted: true, StrapFonts.Small, height: 40);
         lblYtzWinOptNote.Tag = "dynamic";
         lblYtzWinOptNote.UseMnemonic = false;
 
-        btnYtzWinOptRestore = AddStrapButton(banner, "Restore Windows Defaults", 452, 58, 214, StrapButton.ButtonKind.Secondary);
+        btnYtzWinOptRestore = AddStrapButton(banner, "Restore Windows Defaults", 430, 58, 214, StrapButton.ButtonKind.Secondary);
         btnYtzWinOptRestore.Enabled = false;
-        btnYtzWinOptRestore.Click += async (_, _) => await RestoreYtzWindowsAsync();
+        btnYtzWinOptRestore.Click += async (_, _) => await RunYtzWinOptSafelyAsync(RestoreYtzWindowsAsync);
         _strapTips?.SetToolTip(btnYtzWinOptRestore,
             "Puts all six Windows settings and your power plan back to the exact values saved in StrapData\\" + WindowsOptimizer.BackupFileName + " (Administrator approval).");
 
-        btnYtzWinOptApply = AddStrapButton(banner, "Optimize Windows for Gaming (Admin)", 676, 58, 260);
-        btnYtzWinOptApply.Click += async (_, _) => await OptimizeYtzWindowsAsync();
+        btnYtzWinOptApply = AddStrapButton(banner, YtzWinOptApplyText, 656, 58, 280);
+        btnYtzWinOptApply.Click += async (_, _) => await RunYtzWinOptSafelyAsync(OptimizeYtzWindowsAsync);
         _strapTips?.SetToolTip(btnYtzWinOptApply,
             "Shows exactly what changes and asks for your agreement first. Then Windows asks for Administrator (UAC) approval once.");
 
@@ -106,16 +126,52 @@ public partial class Form1
                 optimized == states.Count ? StrapPalette.Emerald : optimized > 0 ? StrapPalette.Amber : StrapPalette.Muted);
             if (pillYtzWinOptSummary.Parent is Control banner) pillYtzWinOptSummary.Left = banner.Width - S(16) - pillYtzWinOptSummary.Width;
 
+            // v2.2: "Re-Apply" once all six are active (Apply is idempotent, so it stays usable).
+            btnYtzWinOptApply.Text = optimized == states.Count && states.Count > 0 ? YtzWinOptReapplyText : YtzWinOptApplyText;
+
             // Restore: whenever a backup exists or anything is optimized.
             btnYtzWinOptRestore.Enabled = !_ytzWinOptBusy && (backup || states.Any(s => s.Optimized || s.Partly));
         }
         catch
         {
-            pillYtzWinOptSummary.SetState("STATUS UNKNOWN", StrapPalette.Amber);
+            try
+            {
+                if (!IsDisposed) pillYtzWinOptSummary.SetState("STATUS UNKNOWN", StrapPalette.Amber);
+            }
+            catch
+            {
+                // The window is closing.
+            }
         }
         finally
         {
             _ytzWinOptRefreshing = false;
+        }
+    }
+
+    /// <summary>
+    /// v2.2: the button handlers are async void, so anything they throw would end the app. Every
+    /// failure is caught here, reported in the status bar, and the page is unlocked and refreshed.
+    /// </summary>
+    private async Task RunYtzWinOptSafelyAsync(Func<Task> action)
+    {
+        try
+        {
+            await action();
+        }
+        catch (Exception ex)
+        {
+            try
+            {
+                if (IsDisposed) return;
+                lblStatus.Text = "Windows Optimization: " + ex.Message;
+                SetYtzWinOptBusy(false);
+                await RefreshYtzWinOptAsync();
+            }
+            catch
+            {
+                // The window is closing.
+            }
         }
     }
 

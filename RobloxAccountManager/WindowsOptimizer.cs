@@ -1,4 +1,4 @@
-// YTZStrap - Built by YTZ / Cooper_jason. Licensed under GPL-3.0 (see LICENSE).
+﻿// YTZStrap - Built by YTZ / Cooper_jason. Licensed under GPL-3.0 (see LICENSE).
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
@@ -64,9 +64,10 @@ public sealed class WindowsSystemBackup
 /// <item>Before anything changes, every original value (and whether its key and value existed)
 /// and the active power plan are saved to StrapData\windows_system_backup.json. A later apply
 /// never overwrites an original that is already saved.</item>
-/// <item>Apply and Restore each run one elevated Windows PowerShell (runas) whose script is
-/// built here and passed with -EncodedCommand, so no script file on disk can be swapped while
-/// Windows waits for the UAC answer. Cancelling UAC (Win32Exception 1223) changes nothing.</item>
+/// <item>v2.2: Apply and Restore each start YTZStrap.exe itself elevated (runas, Windows' UAC
+/// prompt) with --win-opt-apply / --win-opt-restore and the backup path. That non-UI mode writes
+/// the registry with Microsoft.Win32.Registry and runs powercfg.exe directly: no PowerShell and
+/// no script file. Cancelling UAC (Win32Exception 1223) changes nothing.</item>
 /// <item>Restore puts every saved value back exactly (or deletes values that did not exist),
 /// re-activates the original power plan and deletes a power plan that Apply had to create.</item>
 /// </list>
@@ -341,8 +342,12 @@ public static class WindowsOptimizer
 
     private static string PowerCfgPath => Path.Combine(Environment.SystemDirectory, "powercfg.exe");
 
-    private static string RunPowerCfg(string arguments)
+    private static string RunPowerCfg(string arguments) => RunPowerCfg(arguments, out _);
+
+    /// <summary>Runs powercfg.exe directly (no shell) and returns its output; exitCode is -1 when it did not run or finish.</summary>
+    private static string RunPowerCfg(string arguments, out int exitCode)
     {
+        exitCode = -1;
         try
         {
             using var process = Process.Start(new ProcessStartInfo(PowerCfgPath, arguments)
@@ -361,6 +366,7 @@ public static class WindowsOptimizer
                 return string.Empty;
             }
 
+            exitCode = process.ExitCode;
             return output.Result;
         }
         catch
@@ -407,10 +413,17 @@ public static class WindowsOptimizer
         return new WinTweakStatus(WinTweak.PowerPlan, IsPerformanceScheme(guid, name, backup), false, true, "Now: " + name);
     }
 
-    /// <summary>The scheme Apply activates: an existing Ultimate Performance plan, else High Performance; null = create Ultimate Performance.</summary>
-    private static string? PickPowerTarget()
+    /// <summary>
+    /// The scheme Apply activates: the plan an earlier Apply created, else any existing Ultimate
+    /// Performance plan, else High Performance; null = create Ultimate Performance. Reusing an
+    /// existing plan means repeated Applies never create duplicates.
+    /// </summary>
+    private static string? PickPowerTarget(WindowsSystemBackup? backup)
     {
         List<(string Guid, string Name)> schemes = PowerSchemes();
+        string? created = ValidGuid(backup?.CreatedPowerScheme);
+        if (created != null && schemes.Any(s => string.Equals(s.Guid, created, StringComparison.OrdinalIgnoreCase))) return created;
+
         (string Guid, string Name) ultimate = schemes.FirstOrDefault(s =>
             s.Guid == UltimatePerformanceTemplate || s.Name.Contains("Ultimate Performance", StringComparison.OrdinalIgnoreCase));
         if (ultimate.Guid != null) return ultimate.Guid;
@@ -526,126 +539,290 @@ public static class WindowsOptimizer
         return backup;
     }
 
+
     // =====================================================================
-    // The elevated script (built in memory, passed with -EncodedCommand)
+    // v2.2: the elevated helper is YTZStrap.exe itself (native C#, no PowerShell)
     // =====================================================================
 
-    /// <summary>A PowerShell single-quoted literal (the typographic single quotes are quotes too).</summary>
-    private static string Quote(string text)
-    {
-        var sb = new StringBuilder("'");
-        foreach (char c in text)
-        {
-            if (c is '\'' or '‘' or '’' or '‚' or '‛') sb.Append(c);
-            sb.Append(c);
-        }
+    /// <summary>"YTZStrap.exe --win-opt-apply &lt;backup.json&gt;": applies the six tweaks (run elevated).</summary>
+    public const string ApplyArgument = "--win-opt-apply";
 
-        return sb.Append('\'').ToString();
-    }
+    /// <summary>"YTZStrap.exe --win-opt-restore &lt;backup.json&gt;": restores the saved originals (run elevated).</summary>
+    public const string RestoreArgument = "--win-opt-restore";
 
-    private static string PsValue(string kind, string value) => kind switch
-    {
-        "DWord" => "([int]" + unchecked((int)uint.Parse(value, CultureInfo.InvariantCulture)).ToString(CultureInfo.InvariantCulture) + ")",
-        "QWord" => "([long]" + unchecked((long)ulong.Parse(value, CultureInfo.InvariantCulture)).ToString(CultureInfo.InvariantCulture) + ")",
-        _ => Quote(value)
-    };
+    /// <summary>Windows' stock values for a Restore without a backup (deleted after the run).</summary>
+    private const string StockFileName = "windows_system_stock.json";
 
-    private static string PsBase(string hive) => hive == "CurrentUser" ? "$US" : "$LM";
-
-    /// <summary>The sub-key as the elevated script opens it: CurrentUser values go through HKEY_USERS\&lt;SID&gt;,
-    /// so they land in the signed-in user's hive even when another administrator approves UAC.</summary>
-    private static string PsSubKey(string hive, string subKey, string sid) => hive == "CurrentUser" ? sid + @"\" + subKey : subKey;
-
-    private static StringBuilder ScriptHeader(string resultPath)
-    {
-        var s = new StringBuilder();
-        s.AppendLine("$r=" + Quote(resultPath));
-        s.AppendLine("Set-Content -LiteralPath $r -Value 'START' -Encoding UTF8");
-        s.AppendLine("function Log($t){ Add-Content -LiteralPath $r -Value $t -Encoding UTF8 }");
-        s.AppendLine("$LM=[Microsoft.Win32.RegistryKey]::OpenBaseKey('LocalMachine','Registry64')");
-        s.AppendLine("$US=[Microsoft.Win32.RegistryKey]::OpenBaseKey('Users','Registry64')");
-        s.AppendLine("function SetV($b,$s,$n,$v,$t){ $k=$b.CreateSubKey($s); try { $k.SetValue($n,$v,[Microsoft.Win32.RegistryValueKind]$t) } finally { $k.Close() } }");
-        s.AppendLine("function DelV($b,$s,$n,$drop){ $k=$b.OpenSubKey($s,$true); if($k){ $e=$false; try { $k.DeleteValue($n,$false); $e=($k.ValueCount -eq 0 -and $k.SubKeyCount -eq 0) } finally { $k.Close() }; if($drop -and $e){ $b.DeleteSubKey($s,$false) } } }");
-        return s;
-    }
+    private static readonly Regex SidPattern = new(@"^S-1-\d+(-\d+)+$", RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
     private static string? ValidGuid(string? text) => Guid.TryParse(text, out Guid g) ? g.ToString("D") : null;
 
-    private static string BuildApplyScript(string resultPath, List<RegTarget> targets, WindowsSystemBackup backup, string? powerTarget)
+    private static string? ValidSid(string? sid) => sid != null && SidPattern.IsMatch(sid) ? sid : null;
+
+    /// <summary>
+    /// Program.Main: the non-UI elevated modes. Returns true (with the exit code) when args[0] is
+    /// --win-opt-apply or --win-opt-restore. Only a file named windows_system_backup.json (or the
+    /// stock-defaults file) is accepted, and only the known Windows values of the six tweaks are
+    /// ever written, whatever the file holds. Every step is caught; the outcome goes to
+    /// windows_optimizer_result.txt next to the backup (OK / FAIL / CREATED lines, then DONE).
+    /// </summary>
+    public static bool TryRunElevatedCommand(string[] args, out int exitCode)
     {
-        StringBuilder s = ScriptHeader(resultPath);
-        string sid = backup.UserSid;
+        exitCode = 0;
+        if (args.Length == 0) return false;
+
+        string mode = args[0].Trim();
+        bool apply = string.Equals(mode, ApplyArgument, StringComparison.OrdinalIgnoreCase);
+        bool restore = string.Equals(mode, RestoreArgument, StringComparison.OrdinalIgnoreCase);
+        if (!apply && !restore) return false;
+
+        string? backupPath = null;
+        try
+        {
+            if (args.Length >= 2) backupPath = Path.GetFullPath(args[1].Trim().Trim('"'));
+        }
+        catch
+        {
+            backupPath = null;
+        }
+
+        string? fileName = backupPath == null ? null : Path.GetFileName(backupPath);
+        if (backupPath == null ||
+            !(string.Equals(fileName, BackupFileName, StringComparison.OrdinalIgnoreCase) ||
+              (restore && string.Equals(fileName, StockFileName, StringComparison.OrdinalIgnoreCase))))
+        {
+            exitCode = 2;
+            return true;
+        }
+
+        string resultPath = Path.Combine(Path.GetDirectoryName(backupPath) ?? string.Empty, ResultFileName);
+        var log = new List<string>();
+        try
+        {
+            WindowsSystemBackup? backup = File.Exists(backupPath)
+                ? JsonSerializer.Deserialize<WindowsSystemBackup>(File.ReadAllText(backupPath))
+                : null;
+            if (backup == null)
+            {
+                log.Add("FAIL Backup the backup file could not be read");
+                exitCode = 1;
+            }
+            else
+            {
+                if (apply) ApplyElevated(backup, log);
+                else RestoreElevated(backup, log);
+                exitCode = log.Any(l => l.StartsWith("FAIL ", StringComparison.Ordinal)) ? 1 : 0;
+            }
+        }
+        catch (Exception ex)
+        {
+            log.Add("FAIL Helper " + ex.GetType().Name + ": " + ex.Message);
+            exitCode = 1;
+        }
+
+        log.Add("DONE");
+        try
+        {
+            File.WriteAllLines(resultPath, log, new UTF8Encoding(false));
+        }
+        catch
+        {
+            exitCode = exitCode == 0 ? 3 : exitCode;
+        }
+
+        return true;
+    }
+
+    private static RegistryKey OpenWriteBase(string hive) =>
+        RegistryKey.OpenBaseKey(hive == "CurrentUser" ? RegistryHive.Users : RegistryHive.LocalMachine, RegistryView.Registry64);
+
+    /// <summary>CurrentUser values go through HKEY_USERS\&lt;SID&gt;, so they land in the signed-in
+    /// user's hive even when another administrator approves UAC.</summary>
+    private static string WritePath(string hive, string subKey, string sid) => hive == "CurrentUser" ? sid + @"\" + subKey : subKey;
+
+    private static object ToRegistryData(string kind, string value) => kind switch
+    {
+        "DWord" => unchecked((int)uint.Parse(value, CultureInfo.InvariantCulture)),
+        "QWord" => unchecked((long)ulong.Parse(value, CultureInfo.InvariantCulture)),
+        _ => value
+    };
+
+    private static RegistryValueKind ToValueKind(string kind) => kind switch
+    {
+        "DWord" => RegistryValueKind.DWord,
+        "QWord" => RegistryValueKind.QWord,
+        "ExpandString" => RegistryValueKind.ExpandString,
+        _ => RegistryValueKind.String
+    };
+
+    private static void SetRegistryValue(string hive, string subKey, string sid, string name, string kind, string value)
+    {
+        using RegistryKey baseKey = OpenWriteBase(hive);
+        using RegistryKey key = baseKey.CreateSubKey(WritePath(hive, subKey, sid), writable: true)
+                                ?? throw new IOException("the key could not be opened for writing");
+        key.SetValue(name, ToRegistryData(kind, value), ToValueKind(kind));
+    }
+
+    private static void DeleteRegistryValue(string hive, string subKey, string sid, string name, bool dropEmptyKey)
+    {
+        string path = WritePath(hive, subKey, sid);
+        using RegistryKey baseKey = OpenWriteBase(hive);
+        bool empty;
+        using (RegistryKey? key = baseKey.OpenSubKey(path, writable: true))
+        {
+            if (key == null) return;
+            key.DeleteValue(name, throwOnMissingValue: false);
+            empty = key.ValueCount == 0 && key.SubKeyCount == 0;
+        }
+
+        if (dropEmptyKey && empty) baseKey.DeleteSubKey(path, throwOnMissingSubKey: false);
+    }
+
+    /// <summary>True only for the exact keys and value names the six tweaks use.</summary>
+    private static bool IsKnownTarget(WinRegistryBackupEntry e)
+    {
+        if (e.Hive == "CurrentUser")
+        {
+            return (e.Tweak == WinTweak.GameDvr && string.Equals(e.SubKey, GameConfigStoreKey, StringComparison.OrdinalIgnoreCase) && e.Name == "GameDVR_Enabled") ||
+                   (e.Tweak == WinTweak.GameDvr && string.Equals(e.SubKey, GameDvrKey, StringComparison.OrdinalIgnoreCase) && e.Name == "AppCaptureEnabled");
+        }
+
+        if (e.Hive != "LocalMachine") return false;
+
+        if (string.Equals(e.SubKey, SystemProfileKey, StringComparison.OrdinalIgnoreCase))
+            return e.Tweak == WinTweak.NetworkThrottling && e.Name is "NetworkThrottlingIndex" or "SystemResponsiveness";
+        if (string.Equals(e.SubKey, GamesTaskKey, StringComparison.OrdinalIgnoreCase))
+            return e.Tweak == WinTweak.Mmcss && e.Name is "GPU Priority" or "Priority" or "Scheduling Category" or "SFIO Priority";
+        if (string.Equals(e.SubKey, PriorityControlKey, StringComparison.OrdinalIgnoreCase))
+            return e.Tweak == WinTweak.ForegroundBoost && e.Name == "Win32PrioritySeparation";
+        if (e.SubKey.StartsWith(InterfacesKey + @"\", StringComparison.OrdinalIgnoreCase))
+        {
+            string adapter = e.SubKey[(InterfacesKey.Length + 1)..];
+            return e.Tweak == WinTweak.Nagle && adapter.Length == 38 && Guid.TryParseExact(adapter, "B", out _) &&
+                   e.Name is "TcpNoDelay" or "TcpAckFrequency";
+        }
+
+        return false;
+    }
+
+    private static WinRegistryBackupEntry? FindEntry(WindowsSystemBackup backup, string hive, string subKey, string name) =>
+        backup.Values.FirstOrDefault(v => v.Hive == hive &&
+                                          string.Equals(v.SubKey, subKey, StringComparison.OrdinalIgnoreCase) &&
+                                          string.Equals(v.Name, name, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>The elevated Apply: each tweak group, then the power plan, each in its own try/catch.
+    /// Writing a value that already has the optimized value is harmless, so a second run is idempotent.</summary>
+    private static void ApplyElevated(WindowsSystemBackup backup, List<string> log)
+    {
+        string? sid = ValidSid(backup.UserSid);
+
+        // Never change a value whose original was not backed up exactly.
+        List<RegTarget> targets = BuildTargets()
+            .Where(t => FindEntry(backup, t.Hive, t.SubKey, t.Name) is { } e && IsSupported(e))
+            .ToList();
 
         foreach (IGrouping<WinTweak, RegTarget> group in targets.GroupBy(t => t.Tweak))
         {
-            s.Append("try { ");
-            foreach (RegTarget t in group)
+            try
             {
-                if (t.Hive == "CurrentUser" && sid.Length == 0) continue;
-                s.Append("SetV ").Append(PsBase(t.Hive)).Append(' ').Append(Quote(PsSubKey(t.Hive, t.SubKey, sid))).Append(' ')
-                 .Append(Quote(t.Name)).Append(' ').Append(PsValue(t.Kind, t.Value)).Append(' ').Append(Quote(t.Kind)).Append("; ");
-            }
+                foreach (RegTarget t in group)
+                {
+                    if (t.Hive == "CurrentUser" && sid == null) throw new InvalidOperationException("the signed-in user is unknown");
+                    SetRegistryValue(t.Hive, t.SubKey, sid ?? string.Empty, t.Name, t.Kind, t.Value);
+                }
 
-            s.Append("Log 'OK ").Append(group.Key).Append("' } catch { Log ('FAIL ").Append(group.Key).AppendLine(" ' + $_.Exception.Message) }");
+                log.Add("OK " + group.Key);
+            }
+            catch (Exception ex)
+            {
+                log.Add("FAIL " + group.Key + " " + ex.Message);
+            }
         }
 
-        // Power plan: an existing Ultimate / High Performance plan, else a new Ultimate Performance
-        // plan (its GUID is reported, so Restore can delete it), else High Performance.
-        s.Append("try { $g=").Append(Quote(ValidGuid(powerTarget) ?? string.Empty)).Append("; ");
-        s.Append("if(-not $g){ $o=(powercfg /duplicatescheme ").Append(UltimatePerformanceTemplate).Append(") -join ' '; ");
-        s.Append("if($o -match '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}'){ $g=$Matches[0]; Log ('CREATED ' + $g) } else { $g='").Append(HighPerformanceScheme).Append("' } }; ");
-        s.Append("powercfg /setactive $g | Out-Null; if($LASTEXITCODE -ne 0){ throw ('powercfg /setactive ' + $g + ' failed (' + $LASTEXITCODE + ')') }; ");
-        s.AppendLine("Log 'OK PowerPlan' } catch { Log ('FAIL PowerPlan ' + $_.Exception.Message) }");
-        s.AppendLine("Log 'DONE'");
-        return s.ToString();
-    }
-
-    private static string BuildRestoreScript(string resultPath, WindowsSystemBackup backup)
-    {
-        StringBuilder s = ScriptHeader(resultPath);
-        string sid = backup.UserSid;
-
-        foreach (IGrouping<WinTweak, WinRegistryBackupEntry> group in backup.Values.Where(IsSupported).GroupBy(v => v.Tweak))
+        try
         {
-            s.Append("try { ");
-            foreach (WinRegistryBackupEntry e in group)
+            string? target = PickPowerTarget(backup);
+            if (target == null)
             {
-                if (e.Hive == "CurrentUser" && sid.Length == 0) continue;
-                string baseKey = PsBase(e.Hive), subKey = Quote(PsSubKey(e.Hive, e.SubKey, sid)), name = Quote(e.Name);
-                if (e.ValueExisted)
+                // No Ultimate / High Performance plan on this PC: create Ultimate Performance once.
+                string output = RunPowerCfg("/duplicatescheme " + UltimatePerformanceTemplate, out _);
+                Match created = GuidPattern.Match(output);
+                if (created.Success)
                 {
-                    s.Append("SetV ").Append(baseKey).Append(' ').Append(subKey).Append(' ').Append(name).Append(' ')
-                     .Append(PsValue(e.Kind, e.Value)).Append(' ').Append(Quote(e.Kind)).Append("; ");
+                    target = created.Value.ToLowerInvariant();
+                    log.Add("CREATED " + target);
                 }
                 else
                 {
-                    s.Append("DelV ").Append(baseKey).Append(' ').Append(subKey).Append(' ').Append(name).Append(e.KeyExisted ? " $false" : " $true").Append("; ");
+                    target = HighPerformanceScheme;
                 }
             }
 
-            s.Append("Log 'OK ").Append(group.Key).Append("' } catch { Log ('FAIL ").Append(group.Key).AppendLine(" ' + $_.Exception.Message) }");
+            RunPowerCfg("/setactive " + target, out int exit);
+            if (exit != 0) throw new InvalidOperationException("powercfg /setactive failed (" + exit + ")");
+            log.Add("OK PowerPlan");
+        }
+        catch (Exception ex)
+        {
+            log.Add("FAIL PowerPlan " + ex.Message);
+        }
+    }
+
+    /// <summary>The elevated Restore: every known value back (or deleted when it did not exist),
+    /// the original power plan re-activated and a plan that Apply created deleted.</summary>
+    private static void RestoreElevated(WindowsSystemBackup backup, List<string> log)
+    {
+        string? sid = ValidSid(backup.UserSid);
+
+        foreach (IGrouping<WinTweak, WinRegistryBackupEntry> group in backup.Values.Where(e => IsSupported(e) && IsKnownTarget(e)).GroupBy(v => v.Tweak))
+        {
+            try
+            {
+                foreach (WinRegistryBackupEntry e in group)
+                {
+                    if (e.Hive == "CurrentUser" && sid == null) throw new InvalidOperationException("the signed-in user is unknown");
+                    if (e.ValueExisted) SetRegistryValue(e.Hive, e.SubKey, sid ?? string.Empty, e.Name, e.Kind, e.Value);
+                    else DeleteRegistryValue(e.Hive, e.SubKey, sid ?? string.Empty, e.Name, dropEmptyKey: !e.KeyExisted);
+                }
+
+                log.Add("OK " + group.Key);
+            }
+            catch (Exception ex)
+            {
+                log.Add("FAIL " + group.Key + " " + ex.Message);
+            }
         }
 
         string? original = ValidGuid(backup.OriginalPowerScheme);
-        if (original != null)
-        {
-            s.Append("try { powercfg /setactive ").Append(original).Append(" | Out-Null; if($LASTEXITCODE -ne 0){ throw ('powercfg /setactive failed (' + $LASTEXITCODE + ')') }; ");
-            string? created = ValidGuid(backup.CreatedPowerScheme);
-            if (created != null && created != original) s.Append("powercfg /delete ").Append(created).Append(" | Out-Null; ");
-            s.AppendLine("Log 'OK PowerPlan' } catch { Log ('FAIL PowerPlan ' + $_.Exception.Message) }");
-        }
+        if (original == null) return;
 
-        s.AppendLine("Log 'DONE'");
-        return s.ToString();
+        try
+        {
+            RunPowerCfg("/setactive " + original, out int exit);
+            if (exit != 0) throw new InvalidOperationException("powercfg /setactive failed (" + exit + ")");
+
+            string? created = ValidGuid(backup.CreatedPowerScheme);
+            if (created != null && !string.Equals(created, original, StringComparison.OrdinalIgnoreCase))
+            {
+                RunPowerCfg("/delete " + created, out _);
+            }
+
+            log.Add("OK PowerPlan");
+        }
+        catch (Exception ex)
+        {
+            log.Add("FAIL PowerPlan " + ex.Message);
+        }
     }
 
     // =====================================================================
-    // Running elevated
+    // Starting the elevated helper (the UI side)
     // =====================================================================
 
     private sealed record ElevatedOutcome(bool Ran, bool Cancelled, List<string> Lines, string Error);
 
-    private static ElevatedOutcome RunElevated(string dataFolder, string script)
+    /// <summary>Starts this YTZStrap.exe elevated (runas: Windows' UAC prompt) with one of the CLI modes and waits for it.</summary>
+    private static ElevatedOutcome RunElevated(string dataFolder, string modeArgument, string jsonPath)
     {
         string resultPath = Path.Combine(dataFolder, ResultFileName);
         try
@@ -654,24 +831,27 @@ public static class WindowsOptimizer
         }
         catch
         {
-            // Overwritten by the script's first line.
+            // Overwritten by the helper.
         }
 
-        string encoded = Convert.ToBase64String(Encoding.Unicode.GetBytes(script));
-        if (encoded.Length > 30000) return new ElevatedOutcome(false, false, new List<string>(), "The optimization script is too long for one elevated command.");
+        string? exe = Environment.ProcessPath;
+        if (string.IsNullOrEmpty(exe) || !File.Exists(exe))
+        {
+            return new ElevatedOutcome(false, false, new List<string>(), "The " + AppBrand.ExeName + " program file was not found.");
+        }
 
-        var start = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe"),
-            "-NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -EncodedCommand " + encoded)
+        var start = new ProcessStartInfo(exe, modeArgument + " \"" + jsonPath + "\"")
         {
             UseShellExecute = true,
             Verb = "runas",
-            WindowStyle = ProcessWindowStyle.Hidden
+            WindowStyle = ProcessWindowStyle.Hidden,
+            WorkingDirectory = Path.GetDirectoryName(exe) ?? string.Empty
         };
 
         try
         {
             using Process? process = Process.Start(start);
-            if (process == null) return new ElevatedOutcome(false, false, new List<string>(), "Windows PowerShell did not start.");
+            if (process == null) return new ElevatedOutcome(false, false, new List<string>(), "The elevated helper did not start.");
             if (!process.WaitForExit(120_000)) return new ElevatedOutcome(true, false, ReadResult(resultPath), "The elevated helper did not finish within 2 minutes.");
         }
         catch (Win32Exception ex) when (ex.NativeErrorCode == ErrorCancelled)
@@ -732,86 +912,118 @@ public static class WindowsOptimizer
     // Apply / Restore (call off the UI thread: they wait for the UAC answer)
     // =====================================================================
 
-    /// <summary>Backs up the originals, then applies all six tweaks in one elevated run.</summary>
+    /// <summary>
+    /// Backs up the originals, then applies all six tweaks in one elevated run. Safe to call again
+    /// and again: saved originals are never overwritten, an existing Ultimate Performance plan is
+    /// reused, and every failure comes back as a result instead of an exception.
+    /// </summary>
     public static WinOptRunResult Apply(string dataFolder)
     {
-        List<RegTarget> targets = BuildTargets();
-        WindowsSystemBackup backup;
         try
         {
-            backup = SnapshotOriginals(dataFolder, targets);
+            WindowsSystemBackup backup;
+            try
+            {
+                backup = SnapshotOriginals(dataFolder, BuildTargets());
+            }
+            catch (Exception ex)
+            {
+                return new WinOptRunResult(false, false, 0, 0, "The backup could not be saved, so nothing was changed: " + ex.Message);
+            }
+
+            ElevatedOutcome run = RunElevated(dataFolder, ApplyArgument, BackupPath(dataFolder));
+            if (!run.Ran)
+            {
+                if (!backup.Applied) TryDeleteFile(BackupPath(dataFolder)); // nothing changed: no stale backup
+                return new WinOptRunResult(false, run.Cancelled, 0, 0, run.Error);
+            }
+
+            string? created = run.Lines.Where(l => l.StartsWith("CREATED ", StringComparison.Ordinal)).Select(l => ValidGuid(l[8..].Trim())).LastOrDefault();
+            if (created != null) backup.CreatedPowerScheme = created;
+            backup.Applied = true;
+            try
+            {
+                SaveBackup(dataFolder, backup);
+            }
+            catch
+            {
+                // The originals were saved before the run.
+            }
+
+            int ok = run.Lines.Count(l => l.StartsWith("OK ", StringComparison.Ordinal));
+            int failed = run.Lines.Count(l => l.StartsWith("FAIL ", StringComparison.Ordinal));
+            string message = run.Error.Length > 0 && ok == 0 ? run.Error : Explain(run.Lines, "optimized");
+            return new WinOptRunResult(true, false, ok, failed, message);
         }
         catch (Exception ex)
         {
-            return new WinOptRunResult(false, false, 0, 0, "The backup could not be saved, so nothing was changed: " + ex.Message);
+            return new WinOptRunResult(false, false, 0, 0, "Windows Optimization stopped: " + ex.Message);
         }
-
-        // Never change a value whose original could not be backed up exactly.
-        targets = targets.Where(t => backup.Values.First(v => v.Hive == t.Hive &&
-                                                              string.Equals(v.SubKey, t.SubKey, StringComparison.OrdinalIgnoreCase) &&
-                                                              string.Equals(v.Name, t.Name, StringComparison.OrdinalIgnoreCase)) is { } e && IsSupported(e)).ToList();
-
-        string? powerTarget = PickPowerTarget();
-        ElevatedOutcome run = RunElevated(dataFolder, BuildApplyScript(Path.Combine(dataFolder, ResultFileName), targets, backup, powerTarget));
-        if (!run.Ran)
-        {
-            if (!backup.Applied) TryDeleteBackup(dataFolder); // nothing changed: no stale backup
-            return new WinOptRunResult(false, run.Cancelled, 0, 0, run.Error);
-        }
-
-        string? created = run.Lines.Where(l => l.StartsWith("CREATED ", StringComparison.Ordinal)).Select(l => ValidGuid(l[8..].Trim())).LastOrDefault();
-        if (created != null) backup.CreatedPowerScheme = created;
-        backup.Applied = true;
-        try
-        {
-            SaveBackup(dataFolder, backup);
-        }
-        catch
-        {
-            // The originals were saved before the run.
-        }
-
-        int ok = run.Lines.Count(l => l.StartsWith("OK ", StringComparison.Ordinal));
-        int failed = run.Lines.Count(l => l.StartsWith("FAIL ", StringComparison.Ordinal));
-        string message = run.Error.Length > 0 && ok == 0 ? run.Error : Explain(run.Lines, "optimized");
-        return new WinOptRunResult(true, false, ok, failed, message);
     }
 
-    /// <summary>Puts every backed-up original back (Windows' stock values when no backup exists) in one elevated run.</summary>
+    /// <summary>Puts every backed-up original back (Windows' stock values when no backup exists) in one elevated run. Never throws.</summary>
     public static WinOptRunResult Restore(string dataFolder)
     {
-        WindowsSystemBackup? saved = LoadBackup(dataFolder);
-        if (saved == null && HasBackup(dataFolder))
+        try
         {
-            return new WinOptRunResult(false, false, 0, 0, "The backup file could not be read, so nothing was changed. It is kept in StrapData.");
+            WindowsSystemBackup? saved = LoadBackup(dataFolder);
+            if (saved == null && HasBackup(dataFolder))
+            {
+                return new WinOptRunResult(false, false, 0, 0, "The backup file could not be read, so nothing was changed. It is kept in StrapData.");
+            }
+
+            string jsonPath = BackupPath(dataFolder);
+            if (saved == null)
+            {
+                // No backup: Windows' stock values, handed over in a separate file that goes after the run.
+                WindowsSystemBackup stock = StockDefaults();
+                jsonPath = Path.Combine(dataFolder, StockFileName);
+                Directory.CreateDirectory(dataFolder);
+                File.WriteAllText(jsonPath, JsonSerializer.Serialize(stock, JsonOptions));
+            }
+            else if (string.IsNullOrEmpty(saved.UserSid))
+            {
+                saved.UserSid = CurrentUserSid();
+                SaveBackup(dataFolder, saved);
+            }
+
+            ElevatedOutcome run;
+            try
+            {
+                run = RunElevated(dataFolder, RestoreArgument, jsonPath);
+            }
+            finally
+            {
+                if (saved == null) TryDeleteFile(jsonPath);
+            }
+
+            if (!run.Ran) return new WinOptRunResult(false, run.Cancelled, 0, 0, run.Error);
+
+            int ok = run.Lines.Count(l => l.StartsWith("OK ", StringComparison.Ordinal));
+            int failed = run.Lines.Count(l => l.StartsWith("FAIL ", StringComparison.Ordinal));
+            bool done = run.Lines.Contains("DONE");
+
+            // The backup goes only once everything is back; otherwise it stays for another try.
+            if (failed == 0 && done && saved != null) TryDeleteFile(BackupPath(dataFolder));
+
+            string message = run.Error.Length > 0 && ok == 0 ? run.Error : Explain(run.Lines, "restored" + (saved == null ? " to Windows' stock values" : " to your originals"));
+            return new WinOptRunResult(true, false, ok, failed, message);
         }
-
-        WindowsSystemBackup backup = saved ?? StockDefaults();
-        if (string.IsNullOrEmpty(backup.UserSid)) backup.UserSid = CurrentUserSid();
-
-        ElevatedOutcome run = RunElevated(dataFolder, BuildRestoreScript(Path.Combine(dataFolder, ResultFileName), backup));
-        if (!run.Ran) return new WinOptRunResult(false, run.Cancelled, 0, 0, run.Error);
-
-        int ok = run.Lines.Count(l => l.StartsWith("OK ", StringComparison.Ordinal));
-        int failed = run.Lines.Count(l => l.StartsWith("FAIL ", StringComparison.Ordinal));
-        bool done = run.Lines.Contains("DONE");
-
-        // The backup goes only once everything is back; otherwise it stays for another try.
-        if (failed == 0 && done && saved != null) TryDeleteBackup(dataFolder);
-
-        string message = run.Error.Length > 0 && ok == 0 ? run.Error : Explain(run.Lines, "restored" + (saved == null ? " to Windows' stock values" : " to your originals"));
-        return new WinOptRunResult(true, false, ok, failed, message);
+        catch (Exception ex)
+        {
+            return new WinOptRunResult(false, false, 0, 0, "Restore Windows Defaults stopped: " + ex.Message);
+        }
     }
 
-    private static void TryDeleteBackup(string dataFolder)
+    private static void TryDeleteFile(string path)
     {
         try
         {
-            File.Delete(BackupPath(dataFolder));
+            if (File.Exists(path)) File.Delete(path);
         }
         catch
         {
-            // Kept: Restore stays available.
+            // Kept: harmless.
         }
     }
 }

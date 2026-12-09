@@ -48,6 +48,14 @@ internal static class Program
         // of the raw .NET exception dialog.
         CrashLog.Install();
 
+        // v2.2: the elevated Windows Optimization helper (started by WindowsOptimizer with UAC):
+        // --win-opt-apply / --win-opt-restore "<backup.json>". Native registry and powercfg work,
+        // no UI, no mutex, no single-instance check; it exits as soon as it is done.
+        if (WindowsOptimizer.TryRunElevatedCommand(args, out int winOptExit))
+        {
+            return winOptExit;
+        }
+
         // Phase 2: started by the roblox-player: protocol (Play on Roblox.com). This short-lived
         // bootstrapper process never touches ROBLOX_singletonMutex, so a running manager keeps it
         // and the browser client starts alongside the managed ones.
@@ -72,15 +80,28 @@ internal static class Program
         // v1.3: started by the auto-updater: wait until the previous version has exited (and so
         // released ROBLOX_singletonMutex), then remove the YTZStrap.exe.old it left behind.
         UpdateManager.WaitForPreviousProcess(args);
-        UpdateManager.CleanupLeftovers();
 
         // Phase 7: --solo / --multialt pick the app mode for this start (and are remembered).
         StartupOptions.Parse(args);
+
+        // v2.2: instant clean-up after an update or install: *.old files and leftover Updates\
+        // files next to the installed exe, and older YTZStrap-v*.Installer.exe downloads.
+        // Automated checks (--no-background-tune / --layout-audit) leave the Downloads folder alone.
+        UpdateManager.CleanupLeftovers();
+        UpdateManager.StartupSweep(includeDownloads: !StartupOptions.NoBackgroundTune);
 
         // v1.3: first run of a downloaded YTZStrap.exe: the Bloxstrap-style installer
         // (%LocalAppData%\YTZStrap). --portable, or "Run Portable" once, skips it. Automated
         // checks (--no-background-tune, --layout-audit) never see it.
         if (!StartupOptions.NoBackgroundTune && InstallManager.RunFirstRunInstallerIfNeeded(args))
+        {
+            return 0;
+        }
+
+        // v2.2: one YTZStrap window. A second start brings the running one to the front (also from
+        // the tray); a running one that does not answer within 1.5 s is closed and this one starts.
+        // Automated checks never look at or touch another instance.
+        if (!StartupOptions.NoBackgroundTune && !SingleInstance.Claim())
         {
             return 0;
         }
@@ -96,11 +117,14 @@ internal static class Program
 
         try
         {
-            Application.Run(new Form1());
+            var form = new Form1();
+            SingleInstance.Attach(form);
+            Application.Run(form);
         }
         finally
         {
             ReleaseRobloxMutex();
+            SingleInstance.Release();
         }
 
         return 0;

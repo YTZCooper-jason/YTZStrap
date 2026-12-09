@@ -1,4 +1,4 @@
-// YTZStrap - Built by YTZ / Cooper_jason. Licensed under GPL-3.0 (see LICENSE).
+﻿// YTZStrap - Built by YTZ / Cooper_jason. Licensed under GPL-3.0 (see LICENSE).
 using System.Diagnostics;
 using System.Net;
 using System.Net.Http.Headers;
@@ -608,12 +608,28 @@ public static class UpdateManager
             "                Start-Sleep -Milliseconds 250\r\n" +
             "            }\r\n" +
             "        }\r\n" +
-            "        if ($ok) { Remove-Item -LiteralPath $manifest -Force -ErrorAction SilentlyContinue; Write-SwapLog 'Update installed.' }\r\n" +
+            "        if ($ok) { Remove-Item -LiteralPath $manifest -Force -ErrorAction SilentlyContinue }\r\n" +
             "        else { Write-SwapLog 'The program file stayed locked for 10 seconds; the previous version was kept and the update stays staged.' }\r\n" +
             "    }\r\n" +
             "} catch { Write-SwapLog ('Update helper error: ' + $_.Exception.GetType().Name) }\r\n" +
             "\r\n" +
-            "# 3. Start YTZStrap again (the new version when the swap worked).\r\n" +
+            "# 3. v2.2: one clean version on disk: the previous exe (.old) and every *.old next to it are\r\n" +
+            "#    deleted at once (brief retry while Windows Defender releases its handle), and the Updates\r\n" +
+            "#    staging folder is emptied before the new version starts.\r\n" +
+            "if ($ok) {\r\n" +
+            "    $exeFolder = Split-Path -LiteralPath $exe\r\n" +
+            "    for ($i = 1; $i -le 10; $i++) {\r\n" +
+            "        $left = @(Get-ChildItem -LiteralPath $exeFolder -Filter '" + Path.GetFileNameWithoutExtension(AppBrand.ExeName) + "*" + OldSuffix + "' -File -Force -ErrorAction SilentlyContinue)\r\n" +
+            "        if ($left.Count -eq 0) { break }\r\n" +
+            "        foreach ($f in $left) { try { Remove-Item -LiteralPath $f.FullName -Force -ErrorAction Stop } catch { } }\r\n" +
+            "        Start-Sleep -Milliseconds 150\r\n" +
+            "    }\r\n" +
+            "    foreach ($f in @(Get-ChildItem -LiteralPath $folder -File -Force -ErrorAction SilentlyContinue)) {\r\n" +
+            "        if ($f.FullName -ne $PSCommandPath) { try { Remove-Item -LiteralPath $f.FullName -Force -ErrorAction Stop } catch { } }\r\n" +
+            "    }\r\n" +
+            "}\r\n" +
+            "\r\n" +
+            "# 4. Start YTZStrap again (the new version when the swap worked).\r\n" +
             "try { if (Test-Path -LiteralPath $exe) { Start-Process -FilePath $exe -ArgumentList ('" + UpdatedFromArgument + "' + $oldPid) -WorkingDirectory (Split-Path -LiteralPath $exe) } } catch { Write-SwapLog 'Could not start the program again.' }\r\n" +
             "Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue\r\n";
     }
@@ -663,12 +679,157 @@ public static class UpdateManager
     public static void CleanupLeftovers()
     {
         string exe = ExecutablePath;
-        TryDelete(exe + OldSuffix);
-        TryDelete(exe + DownloadSuffix);
+        DeleteWithRetry(exe + OldSuffix);
+        DeleteWithRetry(exe + DownloadSuffix);
 
         foreach (string part in SafeFiles(StagingFolder, "*" + PartSuffix)) TryDelete(part);
 
         if (Directory.Exists(StagingFolder) && FindStaged() == null) DiscardStaged();
+    }
+
+    /// <summary>
+    /// v2.2: the fast clean-up pass at every start, so only one version is ever on disk:
+    /// <list type="bullet">
+    /// <item>every *.old file next to the running exe and in %LocalAppData%\YTZStrap\;</item>
+    /// <item>every leftover file in Updates\ (both folders), unless it holds a verified update that
+    /// is newer than this version and still waits to be launched ("Close &amp; Launch Later");</item>
+    /// <item>with includeDownloads: YTZStrap-v*.Installer.exe files in the Downloads folder (top level
+    /// only) whose version is lower than the running one.</item>
+    /// </list>
+    /// Each delete is retried briefly (Windows Defender may still hold a just-swapped exe). Never throws.
+    /// </summary>
+    public static void StartupSweep(bool includeDownloads)
+    {
+        try
+        {
+            // A portable copy may sit in a shared folder: there only YTZStrap's own *.old files go.
+            string? exeFolder = Path.GetDirectoryName(ExecutablePath);
+            if (exeFolder != null)
+            {
+                foreach (string old in SafeFiles(exeFolder, Path.GetFileNameWithoutExtension(AppBrand.ExeName) + "*" + OldSuffix)) DeleteWithRetry(old);
+            }
+
+            // The install folder is YTZStrap's own: every *.old and every Updates\ leftover goes.
+            string installFolder = InstallManager.InstallFolder;
+            if (Directory.Exists(installFolder))
+            {
+                foreach (string old in SafeFiles(installFolder, "*" + OldSuffix)) DeleteWithRetry(old);
+
+                string updates = Path.Combine(installFolder, StagingFolderName);
+                bool isActiveStaging = string.Equals(Path.GetFullPath(updates).TrimEnd('\\'), Path.GetFullPath(StagingFolder).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase);
+                if (!(isActiveStaging && FindStaged() != null))
+                {
+                    foreach (string file in SafeFiles(updates, "*")) DeleteWithRetry(file);
+                    TryDeleteFolderIfEmpty(updates);
+                }
+            }
+
+            if (includeDownloads) DeleteOlderInstallersInDownloads();
+        }
+        catch
+        {
+            // The next start tries again.
+        }
+    }
+
+    /// <summary>
+    /// v2.2: deletes YTZStrap-v*.Installer.exe files directly in the user's Downloads folder whose
+    /// version is lower than the running version (never the running exe, never sub-folders).
+    /// Returns how many were deleted. Never throws.
+    /// </summary>
+    public static int DeleteOlderInstallersInDownloads()
+    {
+        int deleted = 0;
+        try
+        {
+            string? downloads = DownloadsFolder();
+            if (downloads == null) return 0;
+
+            string prefix = Path.GetFileNameWithoutExtension(AppBrand.ExeName) + "-v";
+            Version current = CurrentVersion;
+            foreach (string file in SafeFiles(downloads, prefix + "*.Installer.exe"))
+            {
+                string name = Path.GetFileName(file);
+                if (!name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) ||
+                    !name.EndsWith(".Installer.exe", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                if (string.Equals(Path.GetFullPath(file), Path.GetFullPath(ExecutablePath), StringComparison.OrdinalIgnoreCase)) continue;
+
+                string versionText = name[prefix.Length..^".Installer.exe".Length];
+                if (!Regex.IsMatch(versionText, @"^\d+(\.\d+){0,3}$", RegexOptions.CultureInvariant)) continue;
+
+                Version? version = ParseVersion(versionText);
+                if (version == null || version >= current) continue;
+
+                if (DeleteWithRetry(file)) deleted++;
+            }
+        }
+        catch
+        {
+            // Nothing else to do.
+        }
+
+        return deleted;
+    }
+
+    [System.Runtime.InteropServices.DllImport("shell32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+    private static extern int SHGetKnownFolderPath([System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.LPStruct)] Guid rfid, uint dwFlags, IntPtr hToken, out IntPtr ppszPath);
+
+    private static readonly Guid DownloadsFolderId = new("374DE290-123F-4565-9164-39C4925E467B");
+
+    /// <summary>The user's Downloads folder (FOLDERID_Downloads, so a moved Downloads folder is found too).</summary>
+    private static string? DownloadsFolder()
+    {
+        try
+        {
+            if (SHGetKnownFolderPath(DownloadsFolderId, 0, IntPtr.Zero, out IntPtr raw) == 0 && raw != IntPtr.Zero)
+            {
+                try
+                {
+                    string? path = System.Runtime.InteropServices.Marshal.PtrToStringUni(raw);
+                    if (!string.IsNullOrEmpty(path) && Directory.Exists(path)) return path;
+                }
+                finally
+                {
+                    System.Runtime.InteropServices.Marshal.FreeCoTaskMem(raw);
+                }
+            }
+        }
+        catch
+        {
+            // Fall back below.
+        }
+
+        string fallback = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
+        return Directory.Exists(fallback) ? fallback : null;
+    }
+
+    /// <summary>v2.2: File.Delete with a brief retry (5 tries, ~0.75 s) while a scanner releases its handle. True when the file is gone.</summary>
+    internal static bool DeleteWithRetry(string path)
+    {
+        for (int attempt = 1; attempt <= 5; attempt++)
+        {
+            try
+            {
+                if (!File.Exists(path)) return true;
+                File.SetAttributes(path, FileAttributes.Normal);
+                File.Delete(path);
+                return true;
+            }
+            catch (IOException)
+            {
+            }
+            catch (UnauthorizedAccessException)
+            {
+            }
+
+            if (attempt < 5) Thread.Sleep(50 * attempt);
+        }
+
+        return !File.Exists(path);
     }
 
     private static IEnumerable<string> SafeFiles(string folder, string pattern)

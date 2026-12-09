@@ -379,14 +379,14 @@ public sealed class WhatsNewDialog : StrapDialogBase
 {
     public static readonly IReadOnlyList<(string Title, string Text)> Highlights = new[]
     {
-        // v2.1 highlights (with the v2.0 essentials).
-        ("Windows Optimization Tab", "Six standard Windows tweaks for lower latency and smoother frames, in both modes, with live Optimized / Windows Default pills."),
-        ("Consent First, Admin Only", "A clear dialog lists every change and needs your agreement; Windows then asks for Administrator (UAC) approval."),
-        ("1-Click Restore", "Your original Windows values and power plan are backed up first; Restore Windows Defaults (or uninstalling) puts them back."),
-        ("Network & Scheduler Tuning", "Network throttling off, Nagle batching off, MMCSS game priority and a foreground input quantum boost."),
-        ("No Background Capture, Full Power", "Game DVR background recording off and the Ultimate / High Performance power plan."),
-        ("Presets Tab", "1-click Competitive Pro, Potato Mode for All Alts, Maximum Graphics, AFK Grind, Clean Vanilla and Laptop Saver."),
-        ("Solo Game Boost & Live Ping", "High priority for your Solo game, live server ping and Reconnect Server on Solo Home.")
+        // v2.2 highlights (with the v2.1 essentials).
+        ("One Clean Version on Disk", "After every update or install, the old YTZStrap.exe.old, leftover Updates files and older installers in Downloads are deleted at once."),
+        ("Native Windows Optimizer", "Optimize and Restore run YTZStrap itself with Administrator rights: no PowerShell, no Defender file locks."),
+        ("Safe to Re-Apply", "Every step is guarded: pressing it again reuses your Ultimate Performance plan and never closes the window."),
+        ("Always Opens When Clicked", "Starting YTZStrap again brings the running window to the front, even from the tray; a frozen one is replaced."),
+        ("Windows Optimization Tab", "Six standard Windows tweaks for lower latency and smoother frames, with live Optimized / Windows Default pills."),
+        ("Consent First, 1-Click Restore", "A clear dialog and Windows' UAC prompt come first; your originals are backed up and come back in one click."),
+        ("Presets & Solo Game Boost", "1-click presets, High priority for your Solo game, live server ping and Reconnect Server.")
     };
 
     public WhatsNewDialog(string version)

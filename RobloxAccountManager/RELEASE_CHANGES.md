@@ -1,25 +1,19 @@
-## What's new in v2.1
+## What's new in v2.2
 
-### Windows Optimization tab
-- A new **Windows Optimization** item in the sidebar, in both modes. In Solo Strap it sits under Presets; in Multi-Alt it sits right under Performance.
-- A banner explains that these settings tune **Windows itself**, completely outside Roblox: no Roblox file, memory or network packet is ever altered.
-- Six cards, each with a plain-English explanation, the exact change, a live **Optimized / Windows Default** status pill and your current values:
-  1. **Windows Network Throttling Disabled:** NetworkThrottlingIndex = 0xffffffff and SystemResponsiveness = 10.
-  2. **TCP Nagle Packet Batching Disabled:** TcpNoDelay = 1 and TcpAckFrequency = 1 on active IPv4 adapters. This makes server joins and web / API replies snappier; in-game traffic is UDP.
-  3. **MMCSS High GPU & CPU Game Priority:** the Games task gets GPU Priority 8, Priority 6, Scheduling Category High and SFIO Priority High.
-  4. **Foreground Input & Frame Quantum Boost:** Win32PrioritySeparation = 38 (0x26).
-  5. **Background Game DVR Capture Disabled:** GameDVR_Enabled = 0 and AppCaptureEnabled = 0 (your account).
-  6. **High / Ultimate Performance Power Plan:** Ultimate Performance where available, otherwise High Performance.
-- Two buttons:
-  - **Optimize Windows for Gaming (Admin)**.
-  - **Restore Windows Defaults**, enabled whenever a backup exists or a setting is optimized.
+### One clean version on disk after every update or install
+- **Update swapper:** as soon as the previous YTZStrap.exe exits, the verified `Updates\YTZStrap-update.exe` replaces `%LocalAppData%\YTZStrap\YTZStrap.exe`, the previous version's `YTZStrap.exe.old` is deleted at once, and the `Updates\` staging folder is emptied before the new version starts.
+- **Startup sweep:** the moment the new version starts, a fast clean-up pass (with a brief retry while Windows Defender lets go of a file) deletes any `*.old` file in `%LocalAppData%\YTZStrap\`, leftover files in `Updates\`, and older `YTZStrap-v*.Installer.exe` files in your Downloads folder whose version is lower than the one running. A newer update you chose to launch later is kept, and no other folder is touched.
+- **Installer:** installing from a downloaded `YTZStrap-vX.Y.Installer.exe` renames the previous `YTZStrap.exe` aside, puts the new one in place and deletes the old one immediately (if the move fails, the previous version is put back). Older installers in Downloads are removed too.
 
-### Consent, backup and 1-click restore
-- **Consent dialog:** it lists all six exact changes and confirms that Roblox is never modified, that Windows asks for Administrator (UAC) approval, and that every original is backed up. **Accept & Optimize (Admin)** stays disabled until you tick "I understand these changes apply to Windows on my PC and agree to apply them".
-- **Backup:** before anything changes, every original value and your active power plan are saved to `StrapData\windows_system_backup.json`, including whether each value existed. An original that is already saved is never overwritten.
-- **One elevated helper:** all the changes run in a single Windows PowerShell with Administrator rights, through Windows' own UAC prompt. If you decline UAC, nothing changes.
-- **Restore Windows Defaults:**
-  - Puts every value back exactly, and removes values that didn't exist before.
-  - Re-activates your original power plan, and deletes a power plan YTZStrap had to create.
-  - Updates the status pills right away.
-- **Uninstalling YTZStrap restores them too.** If that restore can't finish, the backup is kept.
+### Windows Optimization: native, idempotent, crash-proof
+- **No more PowerShell.** Optimize and Restore now start `YTZStrap.exe` itself with Administrator rights through Windows' own UAC prompt (`--win-opt-apply` / `--win-opt-restore` with the backup file). That small, window-less mode writes the registry with .NET's `Microsoft.Win32.Registry` and runs `powercfg.exe` directly. This removes the Windows Defender behavior-monitoring locks (`DELETE_PENDING` / access denied) that the elevated PowerShell script triggered, and the silent crash on repeated clicks.
+- **Safe to press again and again.** Every step of Apply and Restore (power plan lookup and creation, each registry group, the status pill refresh) is guarded. A second Apply keeps your saved originals, reuses an existing Ultimate Performance plan instead of creating a duplicate, and never closes the main window.
+- **Locked down.** The elevated mode only accepts `windows_system_backup.json` and only writes the documented values of the six tweaks, whatever the file contains.
+- With all six optimizations active, the button reads **Re-Apply Windows Optimization (Admin)**.
+
+### YTZStrap always opens when you click it
+- Starting `YTZStrap.exe` while it is already running (minimized, hidden in the tray or behind other windows) now restores that window and brings it to the front.
+- If the running instance is frozen and doesn't answer within 1.5 seconds, it is closed cleanly and the new start opens normally.
+
+### Safety
+- Everything stays on disk and in standard Windows settings. Roblox's files, memory, network packets and physics are never touched, and running Roblox clients are never changed by automated checks.

@@ -1,4 +1,4 @@
-using System.Text;
+﻿using System.Text;
 
 namespace RobloxAccountManager;
 
@@ -67,6 +67,7 @@ public partial class Form1
                         TabPage page = _strapSections[s].Pages[p].Page;
                         string name = (mode == AppModeSolo ? "Solo" : "MultiAlt") + " - " + _strapSections[s].Title + " - " + _strapSections[s].Pages[p].Label;
                         List<string> found = AuditYtzPage(page);
+                        if (page == tabYtzWinOpt) found.AddRange(AuditYtzWinOptButtonLabels()); // v2.2: both labels fit
 
                         string file = Path.Combine(folder, SafeYtzFileName(name) + ".png");
                         using (var shot = new Bitmap(Width, Height))
@@ -196,7 +197,7 @@ public partial class Form1
         var demoProfiles = new GameProfileManager(Path.Combine(folder, "demo-game-profiles"));
         problems += await Check(new GameProfilesDialog(demoProfiles, new[] { "Competitive", "Grind" }, new[] { "Vanilla", "Sunset" },
             new[] { ("Demo Obby", 1818L) }, (_, _) => { }), "Window - Per-Game Profiles (v1.9)");
-        problems += await Check(new WindowsOptimizationConsentDialog(), "Window - Windows Optimization Consent (v2.1)"); // shown only, never accepted
+        problems += await Check(new WindowsOptimizationConsentDialog(), "Window - Windows Optimization Consent (v2.1-v2.2)"); // shown only, never accepted
         return problems;
     }
 

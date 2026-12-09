@@ -328,15 +328,32 @@ public static class InstallManager
                 string temp = InstalledExePath + ".download";
                 CopyWithProgress(CurrentExePath, temp, f => Report(1, "Copying " + AppBrand.ExeName + "  ·  " + (int)(f * 100) + "%", f * 0.85));
 
+                // v2.2: rename the previous binary aside, put the new one in place, then delete the
+                // old one at once (a brief retry covers a scanner still holding it; whatever is left
+                // goes at the new version's first start).
+                string old = InstalledExePath + ".old";
                 if (File.Exists(InstalledExePath))
                 {
-                    string old = InstalledExePath + ".old";
-                    try { if (File.Exists(old)) File.Delete(old); } catch { /* removed on the next start */ }
-                    File.Move(InstalledExePath, old);
+                    UpdateManager.DeleteWithRetry(old);
+                    File.Move(InstalledExePath, old, overwrite: true);
                 }
 
-                File.Move(temp, InstalledExePath);
+                try
+                {
+                    File.Move(temp, InstalledExePath);
+                }
+                catch
+                {
+                    // Put the previous version back so the install folder is never left without an exe.
+                    if (!File.Exists(InstalledExePath) && File.Exists(old)) File.Move(old, InstalledExePath);
+                    throw;
+                }
+
+                UpdateManager.DeleteWithRetry(old);
                 notes.Add(AppBrand.WindowTitle + " installed as " + InstalledExePath);
+
+                int removed = UpdateManager.DeleteOlderInstallersInDownloads();
+                if (removed > 0) notes.Add(removed + " older " + AppBrand.Name + " installer" + (removed == 1 ? "" : "s") + " removed from Downloads");
             }
 
             if (options.CopyData && HasDataIn(CurrentFolder))
