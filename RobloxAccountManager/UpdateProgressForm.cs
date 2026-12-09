@@ -164,12 +164,25 @@ public sealed class UpdateProgressForm : StrapDialogBase
         _launchLater = AddButton("Close & Launch Later", 290, row, 190, StrapButton.ButtonKind.Secondary);
 
         _download.Enabled = release?.AssetUrl != null;
-        _download.Click += async (_, _) => await DownloadAsync();
+        _download.Click += async (_, _) => await RunGuardedAsync(DownloadAsync);
         _skip.Click += (_, _) => Finish(Outcome.Skipped);
         _later.Click += (_, _) => Finish(Outcome.Later);
         page.Click += (_, _) => UpdateManager.OpenUrl(release?.ReleaseUrl ?? staged?.ReleaseUrl ?? UpdateManager.ReleasesPageUrl(repo));
         _cancel.Click += (_, _) => _cts?.Cancel();
-        _launch.Click += (_, _) => LaunchNow();
+        _launch.Click += (_, _) =>
+        {
+            try
+            {
+                LaunchNow();
+            }
+            catch (Exception ex)
+            {
+                // v1.7: never a raw exception box; the staged file stays for another try.
+                UseWaitCursor = false;
+                CrashLog.Write("update launch", ex);
+                ShowReadyError("Could not start the update: " + ex.Message + " The staged file is kept: try again, or restart " + AppBrand.Name + ".");
+            }
+        };
         _launchLater.Click += (_, _) => Finish(Outcome.Staged);
 
         _review.Tag = new Control[] { _download, _skip, _later, page };
@@ -246,7 +259,7 @@ public sealed class UpdateProgressForm : StrapDialogBase
     {
         _staged = staged;
         _steps.CompleteAll();
-        string sha = staged.Sha256.Length >= 16 ? staged.Sha256[..16] + "…" : staged.Sha256;
+        string sha = string.IsNullOrEmpty(staged.Sha256) ? "(not recorded)" : staged.Sha256.Length >= 16 ? staged.Sha256[..16] + "…" : staged.Sha256;
         string folder = Path.GetFileName(Path.GetDirectoryName(staged.FilePath) ?? string.Empty);
         _readyInfo.Text =
             "Verified  ·  SHA-256 " + sha + "  ·  " + FormatMb(staged.Size) + "\n" +
@@ -286,7 +299,9 @@ ShowPage(_ready);
 
         var progress = new Progress<DownloadProgress>(p =>
         {
-            if (IsDisposed) return;
+            // v1.7: reports are posted to this UI thread and can still arrive after the last step
+            // or after the window closed: ignore those instead of touching disposed controls.
+            if (IsDisposed || Disposing || !_busy || _progressPage.IsDisposed) return;
 
             if (!downloading)
             {
@@ -323,6 +338,7 @@ ShowPage(_ready);
             _detail.Text = "Staging " + UpdateManager.ReleaseExeName(_version) + "...";
             StagedUpdate staged = await Task.Run(() => UpdateManager.Stage(part, _release, sha));
 
+            if (IsDisposed) return;
             _bar.Target = 1f;
             _busy = false;
             ShowReady(staged);
@@ -333,6 +349,7 @@ ShowPage(_ready);
         }
         catch (Exception ex)
         {
+            CrashLog.Write("update download", ex);
             Fail("Update failed: " + ex.Message + " Nothing was changed.");
         }
         finally
@@ -341,6 +358,39 @@ ShowPage(_ready);
             _cts?.Dispose();
             _cts = null;
         }
+    }
+
+    /// <summary>
+    /// v1.7: async void click handlers re-throw on the UI thread, where an exception becomes the
+    /// unhandled-exception dialog. Anything that escapes a step is logged and shown in the window.
+    /// </summary>
+    private async Task RunGuardedAsync(Func<Task> step)
+    {
+        try
+        {
+            await step();
+        }
+        catch (Exception ex)
+        {
+            _busy = false;
+            CrashLog.Write("update", ex);
+            if (IsDisposed) return;
+            try
+            {
+                Fail("Update failed: " + ex.Message + " Nothing was changed.");
+            }
+            catch
+            {
+                // The window is closing.
+            }
+        }
+    }
+
+    private void ShowReadyError(string message)
+    {
+        if (IsDisposed) return;
+        _readyInfo.ForeColor = StrapPalette.Coral;
+        _readyInfo.Text = message;
     }
 
     private void ShowProgress(long bytes, long total, double bytesPerSecond)
@@ -398,7 +448,7 @@ ShowPage(_ready);
         }
 
         _readyInfo.ForeColor = StrapPalette.Coral;
-        _readyInfo.Text = message;
+        ShowReadyError(message);
         if (UpdateManager.FindStaged() == null) _launch.Enabled = false;
     }
 

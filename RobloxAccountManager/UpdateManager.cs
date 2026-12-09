@@ -408,7 +408,7 @@ public static class UpdateManager
         }
 
         TryDelete(staged);
-        File.Move(verifiedPath, staged);
+        MoveWithRetry(verifiedPath, staged); // v1.7: antivirus scans hold a new .exe for a moment
 
         var update = new StagedUpdate(version, staged, sha256, new FileInfo(staged).Length, release.ReleaseUrl, release.ReleaseNotes);
         string json = JsonSerializer.Serialize(new StagedManifest
@@ -449,6 +449,8 @@ public static class UpdateManager
             Version? version = ParseVersion(data.Version);
             if (version == null || version <= CurrentVersion || !File.Exists(file)) return null;
             if (new FileInfo(file).Length != data.Size) return null;
+            // v1.7: a manifest without a valid SHA-256 cannot be re-verified before the swap.
+            if (string.IsNullOrWhiteSpace(data.Sha256) || data.Sha256.Length != 64) return null;
 
             return new StagedUpdate(Short(version), file, data.Sha256, data.Size, data.ReleaseUrl, data.ReleaseNotes);
         }
@@ -471,9 +473,16 @@ public static class UpdateManager
         string exe = ExecutablePath;
         string old = exe + OldSuffix;
 
+        if (string.IsNullOrEmpty(update.Sha256))
+        {
+            DiscardStaged();
+            message = "The staged update has no recorded SHA-256, so it was deleted. Download it again.";
+            return false;
+        }
+
         try
         {
-            using FileStream stream = File.OpenRead(update.FilePath);
+            using FileStream stream = OpenReadWithRetry(update.FilePath);
             string actual = Convert.ToHexString(SHA256.HashData(stream)).ToLowerInvariant();
             if (!string.Equals(actual, update.Sha256, StringComparison.OrdinalIgnoreCase))
             {
@@ -492,7 +501,7 @@ public static class UpdateManager
         try
         {
             TryDelete(old);
-            File.Move(exe, old);
+            MoveWithRetry(exe, old);
         }
         catch (Exception ex)
         {
@@ -503,7 +512,7 @@ public static class UpdateManager
 
         try
         {
-            File.Move(update.FilePath, exe);
+            MoveWithRetry(update.FilePath, exe);
         }
         catch (Exception ex)
         {
@@ -598,6 +607,45 @@ public static class UpdateManager
         catch
         {
             return Array.Empty<string>();
+        }
+    }
+
+    /// <summary>
+    /// v1.7: File.Move that waits out short sharing violations (Windows Defender / SmartScreen
+    /// scanning a freshly written .exe, the indexer, a closing handle): 8 tries over ~2.5 s.
+    /// </summary>
+    private static void MoveWithRetry(string from, string to)
+    {
+        for (int attempt = 1; ; attempt++)
+        {
+            try
+            {
+                File.Move(from, to);
+                return;
+            }
+            catch (IOException) when (attempt < 8 && File.Exists(from))
+            {
+                Thread.Sleep(80 * attempt);
+            }
+            catch (UnauthorizedAccessException) when (attempt < 8 && File.Exists(from))
+            {
+                Thread.Sleep(80 * attempt);
+            }
+        }
+    }
+
+    private static FileStream OpenReadWithRetry(string path)
+    {
+        for (int attempt = 1; ; attempt++)
+        {
+            try
+            {
+                return new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+            }
+            catch (IOException) when (attempt < 8 && File.Exists(path))
+            {
+                Thread.Sleep(80 * attempt);
+            }
         }
     }
 

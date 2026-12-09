@@ -27,12 +27,15 @@
 - **Smart Server Sniper (v1.6):** player-count range, preferred region, and skipping servers you joined in the last 24 hours.
 - **Account status (v1.6):** Cookie Health, account age, Premium and last-played pills on every account.
 - **.ytzpack (v1.6):** share your theme, sky, loading screen, crosshair, font and safe flag pack as one file. Accounts, cookies and webhooks are never included.
+- **Self-healing theme (v1.7):** switching colors (e.g. Teal → Gold) automatically strips old icon-font color tables and neutralizes previously tinted UI art before the new color is applied. Repair / Reset Theme Cache stays as a manual fallback.
+- **Full vanilla uninstall (v1.7):** uninstalling restores the UI theme, sky, loading screen, fonts, crosshair and cursors, sounds, potato textures and FastFlags, and gives `roblox-player:` back to Roblox. If Roblox is open it offers **Close Roblox & Restore Vanilla Files**.
+- **Crash log (v1.7):** unexpected errors are saved to `StrapData\crash.log` with personal paths removed.
 - **Multi-account tools:** staggered group launch, Quick-Join, window grids, Auto-Rejoin, Anti-AFK, a process tuner, server tracking, Discord Rich Presence and webhook alerts.
 - **Install and updates:** a single-file exe, a step-by-step first-run installer, a clean uninstaller, and an opt-in updater: a gold banner tells you about a new release, and nothing downloads until you choose to.
 
 ## Download and install
 
-1. Download **`YTZStrap-v<version>.Installer.exe`** (for example `YTZStrap-v1.6.Installer.exe`) from the
+1. Download **`YTZStrap-v<version>.Installer.exe`** (for example `YTZStrap-v1.7.Installer.exe`) from the
    [latest release](https://github.com/YTZCooper-jason/YTZStrap/releases/latest). It's a single
    standalone file, and you **don't need to install .NET**.
 2. Run it. On the first run the installer offers to:
@@ -109,15 +112,15 @@ installer.
 
 ### Publishing a release (so the updater finds it)
 
-1. Bump `<Version>`, `<AssemblyVersion>`, `<FileVersion>` (`1.6.0.0`) and `<InformationalVersion>`
-   (`1.6`) in `RobloxAccountManager.csproj`. Every title, badge, the installer, the updater and the
+1. Bump `<Version>`, `<AssemblyVersion>`, `<FileVersion>` (`1.7.0.0`) and `<InformationalVersion>`
+   (`1.7`) in `RobloxAccountManager.csproj`. Every title, badge, the installer, the updater and the
    tray read the version from there.
 2. Run `dotnet publish -c Release`. Besides the normal publish folder, this writes
-   `YTZStrap-v1.6.Installer.exe` to `Desktop\YTZStrap-Release\` and `OneDrive\Desktop\YTZStrap-Release\`,
+   `YTZStrap-v1.7.Installer.exe` to `Desktop\YTZStrap-Release\` and `OneDrive\Desktop\YTZStrap-Release\`,
    and removes older `YTZStrap*.exe` files there. (Change the folders with
    `-p:YtzReleaseExportDirs="<a>;<b>"`, or turn this off with `-p:YtzSkipReleaseExport=true`.)
-3. Create a release on https://github.com/YTZCooper-jason/YTZStrap/releases/new tagged **`v1.6`**
-   and attach **`YTZStrap-v1.6.Installer.exe`**. The updater accepts any `.exe` asset whose name starts with
+3. Create a release on https://github.com/YTZCooper-jason/YTZStrap/releases/new tagged **`v1.7`**
+   and attach **`YTZStrap-v1.7.Installer.exe`**. The updater accepts any `.exe` asset whose name starts with
    `YTZStrap`. Write the changes in the release notes, because YTZStrap shows them in the update window.
 
 ## Command-line options

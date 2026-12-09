@@ -1,4 +1,4 @@
-﻿// === FILE START ===
+// === FILE START ===
 // YTZStrap - Built by YTZ / Cooper_jason.
 // Copyright (C) 2026 YTZ / Cooper_jason. Free software under the GNU GPL v3 (see LICENSE):
 // forks and modified versions must stay open source and keep this credit intact.
@@ -38,6 +38,10 @@ internal static class Program
     {
         // Before any MessageBox, so the dialog gets visual styles and the DPI settings.
         ApplicationConfiguration.Initialize();
+
+        // v1.7: unhandled exceptions go to StrapData\crash.log (personal paths scrubbed) instead
+        // of the raw .NET exception dialog.
+        CrashLog.Install();
 
         // Phase 2: started by the roblox-player: protocol (Play on Roblox.com). This short-lived
         // bootstrapper process never touches ROBLOX_singletonMutex, so a running manager keeps it

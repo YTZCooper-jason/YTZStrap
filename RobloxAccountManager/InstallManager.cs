@@ -590,19 +590,45 @@ public static class InstallManager
         Process[] roblox = Process.GetProcessesByName("RobloxPlayerBeta");
         if (roblox.Length > 0)
         {
-            DialogResult answer = MessageBox.Show(
-                "Roblox is running (" + roblox.Length + " client" + (roblox.Length == 1 ? "" : "s") + "). Its open files cannot be " +
-                "restored to vanilla while it runs.\n\nYes: close Roblox now (recommended).\nNo: continue anyway.\nCancel: stop.",
-                title, MessageBoxButtons.YesNoCancel, MessageBoxIcon.Warning);
+            // v1.7: one clear choice, so locked files never block a clean uninstall.
+            var closeButton = new TaskDialogButton("Close Roblox && Restore Vanilla Files");
+            var anywayButton = new TaskDialogButton("Continue Without Closing");
+            TaskDialogButton cancel = TaskDialogButton.Cancel;
+            var page = new TaskDialogPage
+            {
+                Caption = title,
+                Heading = "Roblox is open (" + roblox.Length + " client" + (roblox.Length == 1 ? "" : "s") + ") and is locking files that must be restored.",
+                Text = "Close Roblox so every UI color, sky, font, crosshair, cursor, sound and texture change can go back to vanilla?\n\n" +
+                       "Unsaved progress in a running game is lost.",
+                Icon = TaskDialogIcon.Warning,
+                Buttons = { closeButton, anywayButton, cancel },
+                DefaultButton = closeButton,
+                AllowCancel = true
+            };
 
-            if (answer == DialogResult.Cancel)
+            TaskDialogButton picked = TaskDialog.ShowDialog(page);
+            if (picked == closeButton)
+            {
+                CloseProcesses(roblox.ToList());
+
+                // Up to 2 s more for Windows to release the files the clients had open.
+                DateTime until = DateTime.UtcNow.AddSeconds(2);
+                while (DateTime.UtcNow < until)
+                {
+                    Process[] left = Process.GetProcessesByName("RobloxPlayerBeta");
+                    bool gone = left.Length == 0;
+                    foreach (Process p in left) p.Dispose();
+                    if (gone) break;
+                    Thread.Sleep(150);
+                }
+
+                Thread.Sleep(400);
+            }
+            else
             {
                 foreach (Process p in roblox) p.Dispose();
-                return false;
+                if (picked != anywayButton) return false;
             }
-
-            if (answer == DialogResult.Yes) CloseProcesses(roblox.ToList());
-            else foreach (Process p in roblox) p.Dispose();
         }
 
         // 3. Vanilla Roblox first.

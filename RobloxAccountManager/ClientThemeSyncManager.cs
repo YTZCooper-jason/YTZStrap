@@ -93,7 +93,7 @@ public sealed class ClientThemeSyncManager : IDisposable
     public const string PlatformContentRoot = "PlatformContent";
 
     // v1.1: 2 = wider coverage and the stronger color mapping (re-tints from the backups).
-    private const int AlgorithmVersion = 3; // v1.2: + DDS/TEX atlases and the BuilderIcons font
+    private const int AlgorithmVersion = 4; // v1.2: + DDS/TEX atlases and the BuilderIcons font; v1.7: self-healing (forces one full pass after the upgrade)
 
     // v1.1: a real launch waits for a running pass (a skipped pass meant a vanilla client).
     private const int PreLaunchLockTimeoutMs = 20000;
@@ -576,6 +576,9 @@ public sealed class ClientThemeSyncManager : IDisposable
                     "Client theme in place: " + manifest.Entries.Count + " file(s), " + ColorTranslator.ToHtml(primary) + " (" + versionHash + ").");
             }
 
+            // v1.7: a theme stuck on this version (Teal, say) is recognised once for the whole folder.
+            int staleDesign = _staleDesign = DetectStaleDesign(versionFolder, backupFolder, manifest);
+
             var tint = new TintColors(primary, highlight);
             var wanted = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             int failed = 0, locked = 0;
@@ -607,7 +610,7 @@ public sealed class ClientThemeSyncManager : IDisposable
                     if (!info.Exists || info.Length == 0 || info.Length > MaxImageBytes) return;
 
                     // Null: nothing to recolor, the file stays vanilla.
-                    results[i] = (TransformAsset(rel, ReadAllBytesShared(source), tint, primary, highlight), false, null);
+                    results[i] = (TransformAsset(rel, ReadAllBytesShared(source), tint, primary, highlight, staleDesign), false, null);
                 }
                 catch (Exception ex)
                 {
@@ -747,6 +750,7 @@ public sealed class ClientThemeSyncManager : IDisposable
             note.Append(failed == 0 ? "Roblox UI tinted " : "Roblox UI partly tinted ").Append(ColorTranslator.ToHtml(primary))
                 .Append(": ").Append(tintedCount).Append(" written, ").Append(unchanged).Append(" already in place");
             if (restored > 0) note.Append(", ").Append(restored).Append(" restored");
+            if (staleDesign >= 0) note.Append("; ").Append(LastHealNote); // v1.7
             if (locked > 0) note.Append(", ").Append(locked).Append(" in use (retried next launch)");
             if (failed > 0) note.Append(", ").Append(failed).Append(" failed: ").Append(firstError);
             note.Append(" [").Append(reason).Append(']');
@@ -783,15 +787,33 @@ public sealed class ClientThemeSyncManager : IDisposable
 
             string backupFolder = Path.Combine(BackupRoot, versionHash);
             string manifestPath = ManifestPath(versionHash);
+
+            // v1.7: icon fonts this copy has no record of still lose any leftover color table
+            // (stock BuilderIcons are monochrome, so stripping is always the vanilla state).
+            int swept = SweepStaleIconFonts(versionFolder, File.Exists(manifestPath) ? LoadManifest(manifestPath, versionHash) : null, out int sweepLocked);
+
             if (!File.Exists(manifestPath))
             {
+                if (sweepLocked > 0)
+                {
+                    return Finish(new ClientThemeResult(false, 0, 0, swept, sweepLocked, 0,
+                        "Roblox UI partly restored: " + swept + " icon font(s) stripped to monochrome, " + sweepLocked + " in use (close Roblox and try again)."));
+                }
+
+                if (swept > 0 && !LooksForeignTinted(versionFolder, null))
+                {
+                    return Finish(new ClientThemeResult(true, 0, 0, swept, 0, 0,
+                        "Vanilla Roblox UI restored: " + swept + " icon font(s) stripped back to monochrome (" + versionHash + ")."));
+                }
+
                 return LooksForeignTinted(versionFolder, null)
                     ? Finish(new ClientThemeResult(false, 0, 0, 0, 0, 1, ForeignTintNote))
                     : Finish(new ClientThemeResult(true, 0, 0, 0, 0, 0, "Roblox UI is vanilla (" + versionHash + ")."));
             }
 
             ModManifest manifest = LoadManifest(manifestPath, versionHash);
-            int restored = 0, locked = 0, failed = 0;
+            _staleDesign = DetectStaleDesign(versionFolder, backupFolder, manifest); // v1.7
+            int restored = swept, locked = sweepLocked, failed = 0;
             string? firstError = null;
 
             foreach (string rel in manifest.Entries.Keys.ToList())
@@ -842,6 +864,64 @@ public sealed class ClientThemeSyncManager : IDisposable
         }
     }
 
+    /// <summary>
+    /// v1.7: strips COLR/CPAL from every BuilderIcons font the manifest does not track (and no
+    /// mod owns). Returns how many were stripped; locked counts the ones Roblox held open.
+    /// </summary>
+    /// <summary>v1.7: the stale design for the last full pass (ClientThemeHealing.None when there is none).</summary>
+    private int _staleDesign = ClientThemeHealing.None;
+
+    /// <summary>The note text for the last pass's stale-theme healing (empty when nothing was stale).</summary>
+    public string LastHealNote => _staleDesign >= 0 ? "a stuck " + ClientThemeHealing.DesignName(_staleDesign) + " tint was neutralized first" : string.Empty;
+
+    /// <summary>
+    /// v1.7: which design (if any) is stuck on this Roblox version, judged from every UI PNG as it
+    /// would be restored (the verified backup of a tracked file, the live file otherwise).
+    /// </summary>
+    private int DetectStaleDesign(string versionFolder, string backupFolder, ModManifest manifest)
+    {
+        var sources = new List<Func<byte[]?>>();
+        foreach ((string rel, _) in EnumerateTargets(versionFolder))
+        {
+            if (!rel.EndsWith(".png", StringComparison.OrdinalIgnoreCase) || IsOwnedByMods(rel)) continue;
+            string path = manifest.Entries.ContainsKey(rel)
+                ? Path.Combine(backupFolder, FilesFolderName, rel)
+                : Path.Combine(versionFolder, rel);
+            sources.Add(() => File.Exists(path) && new FileInfo(path).Length <= MaxImageBytes ? ReadAllBytesShared(path) : null);
+        }
+
+        return ClientThemeHealing.DetectStaleDesign(sources);
+    }
+
+    private int SweepStaleIconFonts(string versionFolder, ModManifest? manifest, out int locked)
+    {
+        int swept = 0;
+        locked = 0;
+        foreach ((string rel, _) in EnumerateTargets(versionFolder))
+        {
+            if (!IsFont(rel) || (manifest != null && manifest.Entries.ContainsKey(rel)) || IsOwnedByMods(rel)) continue;
+            string path = Path.Combine(versionFolder, rel);
+            try
+            {
+                byte[] bytes = ReadAllBytesShared(path);
+                byte[] mono = ClientThemeFormats.StripColrCpalTables(bytes);
+                if (ReferenceEquals(mono, bytes)) continue;
+                File.WriteAllBytes(path, mono);
+                swept++;
+            }
+            catch (IOException ex) when (IsSharingViolation(ex))
+            {
+                locked++;
+            }
+            catch
+            {
+                // Unreadable: left as it is.
+            }
+        }
+
+        return swept;
+    }
+
     private enum Outcome
     {
         Done,
@@ -865,13 +945,6 @@ public sealed class ClientThemeSyncManager : IDisposable
 
             try
             {
-                string? current = File.Exists(target) ? AssetModManager.HashFile(target) : null;
-                if (current != null && (string.Equals(current, entry.OriginalSha256, StringComparison.Ordinal) ||
-                                        (keep.TryGetValue(rel, out string? wanted) && string.Equals(current, wanted, StringComparison.Ordinal))))
-                {
-                    continue;
-                }
-
                 if (!File.Exists(backup) || !string.Equals(AssetModManager.HashFile(backup), entry.OriginalSha256, StringComparison.Ordinal))
                 {
                     failed++;
@@ -879,9 +952,19 @@ public sealed class ClientThemeSyncManager : IDisposable
                     continue;
                 }
 
+                // v1.7: the healed vanilla form (icon fonts stripped of COLR/CPAL, stale PNG tints neutral).
+                byte[] vanilla = ClientThemeHealing.HealToVanilla(rel, File.ReadAllBytes(backup), _staleDesign);
+                string vanillaHash = Convert.ToHexString(SHA256.HashData(vanilla));
+                string? current = File.Exists(target) ? AssetModManager.HashFile(target) : null;
+                if (current != null && (string.Equals(current, vanillaHash, StringComparison.Ordinal) ||
+                                        (keep.TryGetValue(rel, out string? wanted) && string.Equals(current, wanted, StringComparison.Ordinal))))
+                {
+                    continue;
+                }
+
                 Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-                File.Copy(backup, target, overwrite: true);
-                if (!string.Equals(AssetModManager.HashFile(target), entry.OriginalSha256, StringComparison.Ordinal))
+                File.WriteAllBytes(target, vanilla);
+                if (!string.Equals(AssetModManager.HashFile(target), vanillaHash, StringComparison.Ordinal))
                 {
                     failed++;
                     firstError ??= rel + " did not verify after the vanilla reset";
@@ -934,6 +1017,7 @@ public sealed class ClientThemeSyncManager : IDisposable
                 else bad++;
             }
 
+            _staleDesign = DetectStaleDesign(versionFolder, backupFolder, manifest); // v1.7
             locked = RestoreTintedToVanilla(manifest, versionFolder, backupFolder, new Dictionary<string, string>(), ref failed, ref firstError);
 
             manifest.AppliedSignature = null; // forces a full rebuild
@@ -964,7 +1048,7 @@ public sealed class ClientThemeSyncManager : IDisposable
         return rebuilt with { Success = rebuilt.Success && bad == 0, Failed = rebuilt.Failed + bad, Note = head + rebuilt.Note };
     }
 
-    private static Outcome RestoreEntry(string rel, ModManifestEntry entry, string versionFolder, string backupFolder, out string? error)
+    private Outcome RestoreEntry(string rel, ModManifestEntry entry, string versionFolder, string backupFolder, out string? error)
     {
         error = null;
         string target = Path.Combine(versionFolder, rel);
@@ -984,12 +1068,15 @@ public sealed class ClientThemeSyncManager : IDisposable
                 return Outcome.Failed;
             }
 
-            if (!File.Exists(target) || !string.Equals(AssetModManager.HashFile(target), entry.OriginalSha256, StringComparison.Ordinal))
+            // v1.7: what goes back is the healed form (no COLR/CPAL in icon fonts, no stale tint in PNGs).
+            byte[] vanilla = ClientThemeHealing.HealToVanilla(rel, File.ReadAllBytes(backup), _staleDesign);
+            string vanillaHash = Convert.ToHexString(SHA256.HashData(vanilla));
+            if (!File.Exists(target) || !string.Equals(AssetModManager.HashFile(target), vanillaHash, StringComparison.Ordinal))
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-                File.Copy(backup, target, overwrite: true);
+                File.WriteAllBytes(target, vanilla);
 
-                if (!string.Equals(AssetModManager.HashFile(target), entry.OriginalSha256, StringComparison.Ordinal))
+                if (!string.Equals(AssetModManager.HashFile(target), vanillaHash, StringComparison.Ordinal))
                 {
                     error = rel + " did not verify after restore";
                     return Outcome.Failed;
@@ -1010,7 +1097,7 @@ public sealed class ClientThemeSyncManager : IDisposable
         }
     }
 
-    private static bool TryBackup(string target, string backup, out ModManifestEntry? entry, out string? error)
+    private bool TryBackup(string target, string backup, out ModManifestEntry? entry, out string? error)
     {
         entry = null;
         error = null;
@@ -1018,9 +1105,15 @@ public sealed class ClientThemeSyncManager : IDisposable
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(backup)!);
-            string originalHash = AssetModManager.HashFile(target);
+
+            // v1.7: the backup is the vanilla form of the file: an icon font loses any old color
+            // table and a PNG carrying a stale design tint goes back to neutral, so a file captured
+            // while tinted (older version, adopted backup) can never be restored as "vanilla" teal.
+            byte[] live = ReadAllBytesShared(target);
+            byte[] vanilla = ClientThemeHealing.HealToVanilla(target, live, _staleDesign);
+            string originalHash = Convert.ToHexString(SHA256.HashData(vanilla));
             string temp = backup + ".tmp";
-            File.Copy(target, temp, overwrite: true);
+            File.WriteAllBytes(temp, vanilla);
 
             if (!string.Equals(AssetModManager.HashFile(temp), originalHash, StringComparison.Ordinal))
             {
@@ -1034,7 +1127,7 @@ public sealed class ClientThemeSyncManager : IDisposable
             {
                 OriginalExisted = true,
                 OriginalSha256 = originalHash,
-                OriginalLength = new FileInfo(target).Length,
+                OriginalLength = vanilla.Length,
                 BackedUpUtc = DateTime.UtcNow
             };
             return true;
@@ -1073,16 +1166,24 @@ public sealed class ClientThemeSyncManager : IDisposable
     ///   bright highlight (exactly what the pixel tint makes of white), the Filled face (selected
     ///   states) the rich primary, so on and off states still read apart.
     /// </summary>
-    public static byte[]? TransformAsset(string rel, byte[] bytes, TintColors tint, Color primary, Color highlight)
+    public static byte[]? TransformAsset(string rel, byte[] bytes, TintColors tint, Color primary, Color highlight,
+        int staleDesign = ClientThemeHealing.None)
     {
         if (IsFont(rel))
         {
+            // v1.7: ColorizeFont strips any old COLR/CPAL first, so the new color always replaces it.
             bool filled = Path.GetFileNameWithoutExtension(rel).Contains("Filled", StringComparison.OrdinalIgnoreCase);
             return ClientThemeFormats.ColorizeFont(bytes, filled ? primary : highlight);
         }
 
         if (DdsCodec.IsDds(bytes)) return ClientThemeFormats.TintDds(bytes, tint);
-        if (DdsCodec.IsPng(bytes)) return TintPng(bytes, tint);
+        if (DdsCodec.IsPng(bytes))
+        {
+            // v1.7: a stale single-design tint (e.g. Teal) goes back to neutral first.
+            byte[] neutral = ClientThemeHealing.NeutralizeStaleTint(bytes, staleDesign) ?? bytes;
+            return TintPng(neutral, tint) ?? (ReferenceEquals(neutral, bytes) ? null : neutral);
+        }
+
         return null;
     }
 

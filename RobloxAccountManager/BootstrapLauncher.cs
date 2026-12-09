@@ -1,4 +1,4 @@
-﻿// === PART 1 OF 2: START ===
+// === PART 1 OF 2: START ===
 using System.Diagnostics;
 using System.Text;
 using Microsoft.Win32;
@@ -169,6 +169,23 @@ public static class BootstrapLauncher
     /// is never saved as "the previous Roblox handler", so unregistering always gives the link
     /// back to Roblox itself.
     /// </summary>
+    /// <summary>v1.7: whether the exe a protocol command starts still exists.</summary>
+    private static bool CommandTargetExists(string command)
+    {
+        try
+        {
+            string c = command.Trim();
+            string exe = c.StartsWith('"')
+                ? c[1..Math.Max(1, c.IndexOf('"', 1))]
+                : c.Split(' ')[0];
+            return exe.Length > 0 && File.Exists(exe);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
     private static bool IsStrapCommand(string? command)
     {
         return command != null && command.Contains(ProtocolArgument, StringComparison.OrdinalIgnoreCase);
@@ -277,6 +294,27 @@ public static class BootstrapLauncher
             string scope = key.GetValue(PreviousScopeValue) as string ?? "none";
             string? previous = key.GetValue(PreviousCommandValue) as string;
             string? previousIcon = key.GetValue(PreviousIconValue) as string;
+
+            // v1.7: the saved handler is only used while it still works: not another YTZStrap /
+            // older manager command, and its RobloxPlayerBeta.exe still exists (a Roblox update
+            // deletes the old version folder). Otherwise Roblox's current player takes it back.
+            string? official = RobloxLauncher.FindRobloxPlayerBetaPath();
+            if (previous != null && (IsStrapCommand(previous) || !CommandTargetExists(previous))) previous = null;
+            if (previous == null && official != null)
+            {
+                key.Close();
+                Registry.CurrentUser.DeleteSubKeyTree(ProtocolKeyPath, throwOnMissingSubKey: false);
+                using (RegistryKey fresh = Registry.CurrentUser.CreateSubKey(ProtocolKeyPath))
+                {
+                    fresh.SetValue(null, "URL: Roblox Protocol");
+                    fresh.SetValue("URL Protocol", string.Empty);
+                    using (RegistryKey icon = fresh.CreateSubKey("DefaultIcon")) icon.SetValue(null, official);
+                    using (RegistryKey commandKey = fresh.CreateSubKey(CommandSubKey)) commandKey.SetValue(null, "\"" + official + "\" %1");
+                }
+
+                message = "roblox-player: was given back to Roblox (" + Path.GetFileName(official) + ").";
+                return true;
+            }
 
             if (scope == "HKCU" && previous != null)
             {

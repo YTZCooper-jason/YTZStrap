@@ -36,6 +36,7 @@ public partial class Form1
         _ytzStatus = new AccountStatusManager(dataFolder);
         ServerHopper.HistoryClearedUtc = _strapSettings.HopHistoryClearedUtc;
         BuildYtzTrayRoutines();
+        StartYtzV17(); // v1.7: the YTZ monogram follows every accent change
 
         if (StartupOptions.LayoutAuditFolder != null) return; // An audit shows no popups.
         ScheduleYtzWhatsNew();
@@ -43,6 +44,7 @@ public partial class Form1
 
     private void StopYtzV16Extras()
     {
+        StopYtzV17();
         _ytzAccountTip.Dispose();
     }
 

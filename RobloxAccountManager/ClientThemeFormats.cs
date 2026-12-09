@@ -201,13 +201,42 @@ public static class ClientThemeFormats
         TryReadTables(font, out List<SfntTable> tables) && tables.Any(t => t.Tag is "COLR" or "CPAL");
 
     /// <summary>
+    /// v1.7: Roblox's stock BuilderIcons fonts are monochrome (no COLR or CPAL table). Returns the
+    /// font with any COLR and CPAL tables removed: the remaining tables are copied byte for byte,
+    /// re-laid out 4-byte aligned, and the table directory (numTables, searchRange, entrySelector,
+    /// rangeShift, per-table checksums) and head.checkSumAdjustment are rebuilt to the OpenType
+    /// spec. The same array comes back when there is nothing to strip or the font cannot be read.
+    /// </summary>
+    public static byte[] StripColrCpalTables(byte[] ttfBytes)
+    {
+        try
+        {
+            if (!TryReadTables(ttfBytes, out List<SfntTable> tables)) return ttfBytes;
+            if (!tables.Any(t => t.Tag is "COLR" or "CPAL")) return ttfBytes;
+
+            var parts = tables.Where(t => t.Tag is not ("COLR" or "CPAL"))
+                .Select(t => (t.Tag, Data: ttfBytes.AsSpan(t.Offset, t.Length).ToArray()))
+                .ToList();
+            if (parts.Count == 0) return ttfBytes;
+            parts.Sort((a, b) => string.CompareOrdinal(a.Tag, b.Tag));
+            return WriteFont(U32(ttfBytes, 0), parts);
+        }
+        catch
+        {
+            return ttfBytes;
+        }
+    }
+
+    /// <summary>
     /// The font with every outline glyph drawn in color (COLR v0 + CPAL, one palette entry), or
-    /// null when the font cannot be read or already has a color table.
+    /// null when the font cannot be read. v1.7: an old color table (an earlier theme, or a backup
+    /// an older version captured tinted) is stripped first, so a new color always replaces it.
     /// </summary>
     public static byte[]? ColorizeFont(byte[] font, Color color)
     {
         try
         {
+            font = StripColrCpalTables(font);
             if (!TryReadTables(font, out List<SfntTable> tables)) return null;
             if (tables.Any(t => t.Tag is "COLR" or "CPAL")) return null;
 
