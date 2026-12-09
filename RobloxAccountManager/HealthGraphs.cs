@@ -14,6 +14,7 @@ public abstract class StrapGraphBase : StrapControlBase
     protected StrapGraphBase()
     {
         Font = StrapFonts.Small;
+        AccessibleRole = AccessibleRole.Chart; // v2.6
     }
 
     protected static readonly TextFormatFlags CaptionFlags = TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding;
@@ -65,6 +66,15 @@ public sealed class HealthScoreGraph : StrapGraphBase
     [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
     public TimeSpan Window { get; set; } = DiagnosticsAnalyzer.TrendWindow;
 
+    /// <summary>v2.6: the left bottom caption (null: "60 min ago") and the text with no points (History page).</summary>
+    [System.ComponentModel.Browsable(false)]
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    public string? StartCaption { get; set; }
+
+    [System.ComponentModel.Browsable(false)]
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    public string EmptyText { get; set; } = "Collecting samples…";
+
     public void SetHistory(IReadOnlyList<(DateTime AtUtc, int Score)> points, DateTime nowUtc)
     {
         _points = points;
@@ -96,13 +106,13 @@ public sealed class HealthScoreGraph : StrapGraphBase
             TextRenderer.DrawText(g, caption, Font, new Point(plot.Left - S(6) - size.Width, (int)(y - size.Height / 2f)), StrapPalette.Muted, CaptionFlags);
         }
 
-        DrawBottomCaptions(g, plot, (int)Window.TotalMinutes + " min ago", "now");
+        DrawBottomCaptions(g, plot, StartCaption ?? (int)Window.TotalMinutes + " min ago", "now");
 
         DateTime start = _nowUtc - Window;
         List<(DateTime AtUtc, int Score)> points = _points.Where(p => p.AtUtc >= start && p.AtUtc <= _nowUtc.AddSeconds(5)).ToList();
         if (points.Count == 0)
         {
-            DrawEmpty(g, plot, "Collecting samples…");
+            DrawEmpty(g, plot, EmptyText);
             return;
         }
 
@@ -148,6 +158,11 @@ public sealed class RepairActivityGraph : StrapGraphBase
 {
     private IReadOnlyList<RepairActivityBucket> _buckets = Array.Empty<RepairActivityBucket>();
 
+    /// <summary>v2.6: "h" (hourly buckets, Diagnostics) or "d" (daily buckets, History).</summary>
+    [System.ComponentModel.Browsable(false)]
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    public string BucketUnit { get; set; } = "h";
+
     public void SetActivity(IReadOnlyList<RepairActivityBucket> buckets)
     {
         _buckets = buckets;
@@ -179,11 +194,11 @@ public sealed class RepairActivityGraph : StrapGraphBase
             TextRenderer.DrawText(g, caption, Font, new Point(plot.Left - S(6) - size.Width, (int)(y - size.Height / 2f)), StrapPalette.Muted, CaptionFlags);
         }
 
-        DrawBottomCaptions(g, plot, _buckets.Count + " h ago", "now");
+        DrawBottomCaptions(g, plot, _buckets.Count + " " + BucketUnit + " ago", "now");
 
         if (_buckets.Count == 0 || _buckets.All(b => b.Total == 0))
         {
-            DrawEmpty(g, plot, "No repairs in the last " + Math.Max(1, _buckets.Count) + " hours");
+            DrawEmpty(g, plot, "No repairs in the last " + Math.Max(1, _buckets.Count) + (BucketUnit == "d" ? " days" : " hours"));
             return;
         }
 

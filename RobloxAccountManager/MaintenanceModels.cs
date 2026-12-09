@@ -1,4 +1,4 @@
-// YTZStrap - Built by YTZ / Cooper_jason. Licensed under GPL-3.0 (see LICENSE).
+﻿// YTZStrap - Built by YTZ / Cooper_jason. Licensed under GPL-3.0 (see LICENSE).
 using System.Globalization;
 using System.IO.Compression;
 using System.Text;
@@ -64,8 +64,10 @@ public static class MaintenanceScheduler
         _ => "Disabled"
     };
 
+    /// <summary>The saved enum name; anything else (numbers, unknown text) is Disabled.</summary>
     public static MaintenanceSchedule Parse(string? value) =>
-        Enum.TryParse(value, ignoreCase: true, out MaintenanceSchedule s) ? s : MaintenanceSchedule.Disabled;
+        value != null && !int.TryParse(value, out _) && Enum.TryParse(value, ignoreCase: true, out MaintenanceSchedule s) && Enum.IsDefined(s)
+            ? s : MaintenanceSchedule.Disabled;
 
     public static string TaskNames(MaintenanceTasks tasks)
     {
@@ -129,8 +131,12 @@ public enum RecommendationSeverity
     Critical
 }
 
-/// <summary>v2.5: one recommendation: what, why, how urgent, and what to do.</summary>
-public sealed record MaintenanceRecommendation(string Id, string Title, string Reason, RecommendationSeverity Severity, string SuggestedAction)
+/// <summary>
+/// v2.5: one recommendation: what, why, how urgent, and what to do. v2.6: Area groups it
+/// (Overall, System, Network, YTZStrap, Repairs) and Impact is the score points its issues cost now.
+/// </summary>
+public sealed record MaintenanceRecommendation(string Id, string Title, string Reason, RecommendationSeverity Severity, string SuggestedAction,
+    string Area = "Overall", int Impact = 0)
 {
     public string SeverityName => Severity.ToString();
 
@@ -140,6 +146,11 @@ public sealed record MaintenanceRecommendation(string Id, string Title, string R
         RecommendationSeverity.Warning => StrapPalette.Amber,
         _ => StrapPalette.Blue
     };
+
+    /// <summary>Tooltip and report text: area, severity, impact, reason and action.</summary>
+    public string Explain() =>
+        Area + "  ·  " + SeverityName + (Impact > 0 ? "  ·  costs " + Impact + " point" + (Impact == 1 ? "" : "s") : string.Empty) + "\n" +
+        Reason + "\nSuggested: " + SuggestedAction;
 }
 
 /// <summary>
@@ -147,9 +158,14 @@ public sealed record MaintenanceRecommendation(string Id, string Title, string R
 /// the Diagnostics Center already computes: the live snapshot's issues, the score history
 /// (average, last-hour trend) and the repair analytics (most common issue, most failed repair,
 /// repairs this week).
+/// v2.6: severity follows the issue's own health level and goes up one step when the issue keeps
+/// coming back; each one says how many score points it costs; the list is ordered by severity,
+/// then by those points, then by area, so the most useful fix is always on top.
 /// </summary>
 public static class MaintenanceRecommender
 {
+    private static readonly string[] AreaOrder = { "Overall", "System", "Network", "YTZStrap", "Repairs" };
+
     public static IReadOnlyList<MaintenanceRecommendation> Recommend(ClientHealthSnapshot snapshot, HealthHistoryStats stats, RepairAnalytics analytics)
     {
         var list = new List<MaintenanceRecommendation>();
@@ -160,111 +176,167 @@ public static class MaintenanceRecommender
 
         bool sampled = snapshot.TakenUtc != DateTime.MinValue;
         HealthItem? Issue(HealthCheckId id) => snapshot.Issues.FirstOrDefault(i => i.Id == id);
-        bool CommonOrRepeated(params HealthCheckId[] ids) =>
-            (analytics.MostCommonIssueId is HealthCheckId c && ids.Contains(c)) ||
+        bool Recurring(params HealthCheckId[] ids) =>
+            (analytics.MostCommonIssueId is HealthCheckId c && ids.Contains(c) && analytics.Total >= 3) ||
             (analytics.MostRepeatedIssue7DaysId is HealthCheckId r && ids.Contains(r) && analytics.MostRepeatedIssue7DaysCount >= 3);
+        bool FailedMost(RepairActionId action) => analytics.MostFailedRepairId == action && analytics.MostFailedRepairCount > 0;
         int average = stats.Samples > 0 ? stats.Average : snapshot.Score;
+
+        // The issue's level sets the severity; a recurring issue goes up one step.
+        static RecommendationSeverity FromLevel(HealthLevel? level) => level switch
+        {
+            HealthLevel.Critical => RecommendationSeverity.Critical,
+            HealthLevel.Warning => RecommendationSeverity.Warning,
+            _ => RecommendationSeverity.Info
+        };
+        static RecommendationSeverity Raise(RecommendationSeverity s, bool raise) =>
+            raise && s < RecommendationSeverity.Critical ? s + 1 : s;
+
+        string Because(HealthItem? item, int points, bool recurring, string fallback)
+        {
+            string text = item != null ? item.Label + " is " + item.Value + "." : fallback;
+            if (points > 0) text += " It costs " + points + " point" + (points == 1 ? "" : "s") + " of the health score.";
+            if (recurring) text += " It keeps coming back after repairs.";
+            return text;
+        }
 
         // Overall health first.
         if (sampled && average < 50)
         {
-            Add(new("low-average", "Run maintenance now", "The average health score is " + average + " / 100 (Poor).",
-                RecommendationSeverity.Critical, "Press Run Maintenance Now, then work through the Repair Wizard."));
+            Add(new("low-average", "Run maintenance now",
+                "The average health score is " + average + " / 100 (Poor), so several things need attention.",
+                RecommendationSeverity.Critical, "Press Run Maintenance Now, then fix what is left in the Repair Wizard.", "Overall", 100 - average));
         }
 
         if (stats.HourTrend is int trend && trend <= -10)
         {
-            Add(new("declining", "Health is declining", "The score fell " + (-trend) + " points over the last hour.",
-                RecommendationSeverity.Warning, "Save a snapshot, then compare it after the next repairs."));
+            Add(new("declining", "Health is going down",
+                "The score fell " + (-trend) + " points in the last hour.",
+                trend <= -25 ? RecommendationSeverity.Critical : RecommendationSeverity.Warning,
+                "Save a snapshot now, repair, then press Compare to see what changed.", "Overall", -trend));
         }
 
         // Windows Optimization (power plan / the six tweaks).
-        HealthItem? opt = Issue(HealthCheckId.LastOptimization) ?? Issue(HealthCheckId.PowerPlan);
-        if (opt != null || CommonOrRepeated(HealthCheckId.LastOptimization, HealthCheckId.PowerPlan) ||
-            analytics.MostFailedRepairId == RepairActionId.ReapplyWindowsOptimization)
+        HealthItem? opt = Issue(HealthCheckId.PowerPlan) ?? Issue(HealthCheckId.LastOptimization);
+        bool optRecurring = Recurring(HealthCheckId.LastOptimization, HealthCheckId.PowerPlan);
+        if (opt != null || optRecurring || FailedMost(RepairActionId.ReapplyWindowsOptimization))
         {
+            int points = PointsLost(snapshot, HealthCheckId.PowerPlan, HealthCheckId.LastOptimization);
             Add(new("windows-optimization", "Run Windows Optimization",
-                opt != null ? opt.Label + ": " + opt.Value + "." : "Windows settings keep drifting from the recommended values.",
-                average < 75 ? RecommendationSeverity.Warning : RecommendationSeverity.Info,
-                "Windows Optimization > Optimize Windows for Gaming (backed up, asks for Administrator approval)."));
+                Because(opt, points, optRecurring, "Windows settings keep drifting from the recommended values."),
+                Raise(FromLevel(opt?.Level), optRecurring),
+                "Windows Optimization > Optimize Windows for Gaming (backed up first, asks for Administrator approval).", "System", points));
         }
 
         // Theme sync.
         HealthItem? theme = Issue(HealthCheckId.ThemeSync);
-        if (theme != null || CommonOrRepeated(HealthCheckId.ThemeSync) || analytics.MostFailedRepairId == RepairActionId.RebuildThemeSync)
+        bool themeRecurring = Recurring(HealthCheckId.ThemeSync);
+        if (theme != null || themeRecurring || FailedMost(RepairActionId.RebuildThemeSync))
         {
             bool critical = theme?.Level == HealthLevel.Critical;
+            int points = PointsLost(snapshot, HealthCheckId.ThemeSync);
             Add(new("theme-sync", "Review Theme Sync",
-                theme != null ? theme.Label + ": " + theme.Value + "."
-                    : analytics.MostFailedRepairId == RepairActionId.RebuildThemeSync
+                Because(theme, points, themeRecurring,
+                    FailedMost(RepairActionId.RebuildThemeSync)
                         ? "Theme sync repairs failed " + analytics.MostFailedRepairCount + " time" + (analytics.MostFailedRepairCount == 1 ? "" : "s") + "."
-                        : "Theme sync needed repairs repeatedly.",
-                critical ? RecommendationSeverity.Critical : RecommendationSeverity.Warning,
-                critical ? "Appearance > Adopt / Reset Old Backup." : "Close Roblox, then Appearance > Apply Theme to Roblox Now."));
+                        : "Theme sync needed repairs repeatedly."),
+                Raise(theme == null ? RecommendationSeverity.Warning : FromLevel(theme.Level), themeRecurring),
+                critical ? "Appearance > Adopt / Reset Old Backup." : "Close Roblox, then Appearance > Apply Theme to Roblox Now.", "YTZStrap", points));
         }
 
-        // Network.
-        HealthItem? net = Issue(HealthCheckId.NetworkConnection) ?? Issue(HealthCheckId.Ping);
-        if (net != null || CommonOrRepeated(HealthCheckId.NetworkConnection, HealthCheckId.Ping))
+        // Network: a bad ping counts; Wi-Fi alone is a choice, so it stays Info unless it keeps causing issues.
+        HealthItem? ping = Issue(HealthCheckId.Ping);
+        HealthItem? link = Issue(HealthCheckId.NetworkConnection);
+        HealthItem? net = ping ?? link;
+        bool netRecurring = Recurring(HealthCheckId.NetworkConnection, HealthCheckId.Ping);
+        if (net != null || netRecurring)
         {
+            int points = PointsLost(snapshot, HealthCheckId.NetworkConnection, HealthCheckId.Ping);
+            RecommendationSeverity severity = link?.Level == HealthLevel.Critical ? RecommendationSeverity.Critical
+                : ping != null ? FromLevel(ping.Level) : RecommendationSeverity.Info;
             Add(new("network", "Investigate Network Health",
-                net != null ? net.Label + ": " + net.Value + "." : "Network issues are among the most common.",
-                net?.Level == HealthLevel.Critical ? RecommendationSeverity.Critical : RecommendationSeverity.Info,
-                net?.Recommendation ?? "Use a cable, close downloads, and compare DNS resolvers on Low Latency & Network."));
+                Because(net, points, netRecurring, "Network issues are among the most common."),
+                Raise(severity, netRecurring),
+                net?.Recommendation ?? "Use a cable, close downloads, and compare DNS resolvers on Low Latency & Network.", "Network", points));
         }
 
         // Isolated client.
         HealthItem? iso = Issue(HealthCheckId.Isolation);
-        if (iso != null || analytics.MostFailedRepairId == RepairActionId.RebuildIsolatedClient || CommonOrRepeated(HealthCheckId.Isolation))
+        bool isoRecurring = Recurring(HealthCheckId.Isolation);
+        if (iso != null || isoRecurring || FailedMost(RepairActionId.RebuildIsolatedClient))
         {
+            int points = PointsLost(snapshot, HealthCheckId.Isolation);
             Add(new("isolated-client", "Rebuild Isolated Client",
-                iso != null ? iso.Label + ": " + iso.Value + "." : "Isolated client repairs failed or repeated.",
-                iso?.Level == HealthLevel.Critical ? RecommendationSeverity.Critical : RecommendationSeverity.Warning,
-                iso?.Level == HealthLevel.Critical ? iso.Recommendation ?? "Install Roblox." : "Repair Wizard > Rebuild isolated client (Roblox closed)."));
+                Because(iso, points, isoRecurring, "Isolated client repairs failed or repeated."),
+                Raise(iso == null ? RecommendationSeverity.Warning : FromLevel(iso.Level), isoRecurring),
+                iso?.Level == HealthLevel.Critical ? iso.Recommendation ?? "Install Roblox." : "Repair Wizard > Rebuild isolated client (with Roblox closed).",
+                "YTZStrap", points));
         }
 
-        // Timer / priority / Solo Boost.
+        // Timer / priority / Solo Boost: an opt-in feature, so Info unless it is repeatedly needed.
         HealthItem? boost = Issue(HealthCheckId.SoloBoost) ?? Issue(HealthCheckId.TimerResolution) ?? Issue(HealthCheckId.ProcessPriority) ?? Issue(HealthCheckId.EcoQos);
         if (boost != null)
         {
-            Add(new("solo-boost", "Turn on Solo Game Boost", boost.Label + ": " + boost.Value + ".",
-                RecommendationSeverity.Info, "Repair Wizard > Re-apply timer configuration, or Solo Home > Solo Game Boost."));
+            bool boostRecurring = Recurring(HealthCheckId.SoloBoost, HealthCheckId.TimerResolution, HealthCheckId.ProcessPriority, HealthCheckId.EcoQos);
+            int points = PointsLost(snapshot, HealthCheckId.SoloBoost, HealthCheckId.TimerResolution, HealthCheckId.ProcessPriority, HealthCheckId.EcoQos);
+            Add(new("solo-boost", "Turn on Solo Game Boost", Because(boost, points, boostRecurring, string.Empty),
+                Raise(RecommendationSeverity.Info, boostRecurring),
+                "Repair Wizard > Re-apply timer configuration, or Solo Home > Solo Game Boost.", "System", points));
         }
 
         // RAM.
         HealthItem? ram = Issue(HealthCheckId.AvailableRam);
         if (ram != null)
         {
-            Add(new("memory", "Free up memory", ram.Label + ": " + ram.Value + ".",
-                ram.Level == HealthLevel.Critical ? RecommendationSeverity.Critical : RecommendationSeverity.Info,
-                ram.Recommendation ?? "Close unused programs or alts."));
+            int points = PointsLost(snapshot, HealthCheckId.AvailableRam);
+            Add(new("memory", "Free up memory", Because(ram, points, false, string.Empty),
+                FromLevel(ram.Level), ram.Recommendation ?? "Close unused programs or alts.", "System", points));
         }
 
         // Repair frequency.
         if (analytics.MostRepeatedIssue7DaysCount >= 3)
         {
             Add(new("recurring", "Fix a recurring issue",
-                analytics.MostRepeatedIssue7Days + " was repaired " + analytics.MostRepeatedIssue7DaysCount + " times this week.",
-                RecommendationSeverity.Warning, "Repairs only treat it; check its recommended fix on the Health Dashboard."));
+                analytics.MostRepeatedIssue7Days + " was repaired " + analytics.MostRepeatedIssue7DaysCount + " times this week: repairs only treat it.",
+                analytics.MostRepeatedIssue7DaysCount >= 7 ? RecommendationSeverity.Critical : RecommendationSeverity.Warning,
+                "Open the Health Dashboard and follow that issue's recommended fix.", "Repairs", 0));
         }
 
         if (analytics.Failed >= 3 && analytics.SuccessRate is int rate && rate < 50)
         {
-            Add(new("failing-repairs", "Repairs are failing", analytics.Failed + " of " + analytics.Total + " repairs failed (" + analytics.MostFailedRepair + " most).",
-                RecommendationSeverity.Warning, "Close Roblox before repairing; see the notes in the Repair History."));
+            Add(new("failing-repairs", "Repairs are failing",
+                analytics.Failed + " of " + analytics.Total + " repairs failed, " + analytics.MostFailedRepair + " most often.",
+                RecommendationSeverity.Warning, "Close Roblox before repairing, and read the notes in the Repair History.", "Repairs", 0));
         }
 
         if (list.Count == 0)
         {
             Add(new("all-good", "No action needed",
                 sampled ? "Health is " + HealthScore.BandName(snapshot.Band) + " (" + snapshot.Score + ") with no active issues." : "No issues found yet.",
-                RecommendationSeverity.Info, "Keep a Weekly maintenance schedule."));
+                RecommendationSeverity.Info, "Keep a Weekly maintenance schedule to stay on top of it.", "Overall", 0));
         }
 
-        return list.OrderByDescending(r => r.Severity).ToList();
+        return list
+            .OrderByDescending(r => r.Severity)
+            .ThenByDescending(r => r.Impact)
+            .ThenBy(r => Array.IndexOf(AreaOrder, r.Area))
+            .ToList();
+    }
+
+    /// <summary>The score points these checks cost right now (HealthScore's own weighting).</summary>
+    public static int PointsLost(ClientHealthSnapshot snapshot, params HealthCheckId[] ids)
+    {
+        double total = 0, lost = 0;
+        foreach (HealthItem item in snapshot.Items)
+        {
+            if (!item.Scored) continue;
+            total += item.Weight;
+            if (ids.Contains(item.Id)) lost += item.Weight * (1.0 - HealthScore.Factor(item.Level));
+        }
+
+        return total <= 0 ? 0 : (int)Math.Round(100.0 * lost / total, MidpointRounding.AwayFromZero);
     }
 }
-
 // =========================================================================
 // Snapshots
 // =========================================================================
@@ -421,7 +493,11 @@ public sealed class HealthSnapshotStore
         {
             Directory.CreateDirectory(Folder);
             string name = "snapshot-" + record.TakenUtc.ToLocalTime().ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture) + ".json";
-            File.WriteAllText(Path.Combine(Folder, name), JsonSerializer.Serialize(record, JsonOptions), new UTF8Encoding(false));
+            string path = Path.Combine(Folder, name);
+
+            // v2.6: written to a temporary file first, so a crash or full disk never leaves half a snapshot.
+            File.WriteAllText(path + ".tmp", JsonSerializer.Serialize(record, JsonOptions), new UTF8Encoding(false));
+            File.Move(path + ".tmp", path, overwrite: true);
             record.FileName = name;
             Prune();
             return name;
@@ -432,18 +508,41 @@ public sealed class HealthSnapshotStore
         }
     }
 
-    /// <summary>Saved snapshots, newest first.</summary>
+    // v2.6: parsed snapshots by file name, reused while the file's size and time are unchanged
+    // (the Maintenance page and packages list the folder often; each file is parsed once).
+    private readonly Dictionary<string, (long Length, DateTime WriteUtc, HealthSnapshotRecord? Record)> _cache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly object _cacheGate = new();
+
+    /// <summary>Saved snapshots, newest first. Unreadable or damaged files are skipped.</summary>
     public IReadOnlyList<HealthSnapshotRecord> List()
     {
         try
         {
-            if (!Directory.Exists(Folder)) return Array.Empty<HealthSnapshotRecord>();
-            return Directory.GetFiles(Folder, "snapshot-*.json")
-                .OrderByDescending(f => f, StringComparer.OrdinalIgnoreCase)
-                .Select(Load)
-                .Where(r => r != null)
-                .Select(r => r!)
-                .ToList();
+            var dir = new DirectoryInfo(Folder);
+            if (!dir.Exists) return Array.Empty<HealthSnapshotRecord>();
+
+            FileInfo[] files = dir.GetFiles("snapshot-*.json");
+            Array.Sort(files, (a, b) => StringComparer.OrdinalIgnoreCase.Compare(b.Name, a.Name));
+            var result = new List<HealthSnapshotRecord>(files.Length);
+            lock (_cacheGate)
+            {
+                var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (FileInfo f in files)
+                {
+                    seen.Add(f.Name);
+                    if (!_cache.TryGetValue(f.Name, out var hit) || hit.Length != f.Length || hit.WriteUtc != f.LastWriteTimeUtc)
+                    {
+                        hit = (f.Length, f.LastWriteTimeUtc, Load(f.FullName));
+                        _cache[f.Name] = hit;
+                    }
+
+                    if (hit.Record != null) result.Add(hit.Record);
+                }
+
+                foreach (string gone in _cache.Keys.Where(k => !seen.Contains(k)).ToList()) _cache.Remove(gone);
+            }
+
+            return result;
         }
         catch
         {
@@ -461,15 +560,20 @@ public sealed class HealthSnapshotStore
             HealthSnapshotRecord? record = JsonSerializer.Deserialize<HealthSnapshotRecord>(File.ReadAllText(path), JsonOptions);
             if (record == null || record.Format < 1 || record.TakenUtc == default) return null;
 
+            // v2.6: missing parts of a hand-edited file become empty instead of failing the load.
+            record.Issues = (record.Issues ?? new List<SnapshotIssue>()).Where(i => i != null).Take(100).ToList();
+            record.Score = Math.Clamp(record.Score, 0, 100);
+            record.Band = HealthScore.BandOf(record.Score);
+
             // A file from elsewhere is cleaned the same way, so nothing personal is shown.
             foreach (SnapshotIssue i in record.Issues)
             {
-                i.Label = DiagnosticReport.Sanitize(i.Label);
-                i.Value = DiagnosticReport.Sanitize(i.Value);
+                i.Label = DiagnosticReport.Sanitize(i.Label ?? string.Empty);
+                i.Value = DiagnosticReport.Sanitize(i.Value ?? string.Empty);
             }
 
-            record.MostCommonIssue = DiagnosticReport.Sanitize(record.MostCommonIssue);
-            record.AppVersion = DiagnosticReport.Sanitize(record.AppVersion);
+            record.MostCommonIssue = DiagnosticReport.Sanitize(record.MostCommonIssue ?? string.Empty);
+            record.AppVersion = DiagnosticReport.Sanitize(record.AppVersion ?? string.Empty);
             record.FileName = info.Name;
             return record;
         }
@@ -543,7 +647,7 @@ public static class DiagnosticPackage
         analyticsText.AppendLine().AppendLine("Recommendations:");
         foreach (MaintenanceRecommendation r in recommendations)
         {
-            analyticsText.AppendLine("  [" + r.SeverityName + "] " + r.Title + ": " + r.Reason + " -> " + r.SuggestedAction);
+            analyticsText.AppendLine("  [" + r.SeverityName + "] [" + r.Area + "] " + r.Title + (r.Impact > 0 ? " (" + r.Impact + " pts)" : string.Empty) + ": " + r.Reason + " -> " + r.SuggestedAction);
         }
 
         var snapText = new StringBuilder(header);

@@ -49,8 +49,6 @@ public sealed class StrapSettings
     public bool ModsEnabled { get; set; } = true;
     public bool PotatoStripperEnabled { get; set; } = false;
 
-    // Planned (saved only)
-    public bool Phase2AutoUpdate { get; set; } = false;
 
     // Phase 3: Discord Rich Presence (the Phase2RichPresence name is kept for existing files)
     public bool Phase2RichPresence { get; set; } = false;
@@ -159,22 +157,63 @@ public sealed class StrapSettings
         return true;
     }
 
+    /// <summary>
+    /// v2.6: set when strap_settings.json could not be read. Defaults are used, and the damaged
+    /// file is kept beside it (strap_settings.json.damaged) so nothing is silently lost. Not saved.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? RecoveryNote { get; private set; }
+
     public static StrapSettings Load(string path)
     {
         try
         {
-            if (File.Exists(path))
+            if (!File.Exists(path)) return new StrapSettings();
+            StrapSettings? loaded = JsonSerializer.Deserialize<StrapSettings>(File.ReadAllText(path, Encoding.UTF8), Options);
+            if (loaded != null)
             {
-                StrapSettings? loaded = JsonSerializer.Deserialize<StrapSettings>(File.ReadAllText(path, Encoding.UTF8), Options);
-                if (loaded != null) return loaded;
+                loaded.Validate();
+                return loaded;
             }
         }
         catch
         {
-            // Corrupt file: defaults (rewritten on the next save).
+            // Damaged: handled below.
         }
 
-        return new StrapSettings();
+        var fresh = new StrapSettings();
+        try
+        {
+            File.Copy(path, path + ".damaged", overwrite: true);
+            fresh.RecoveryNote = "Your " + AppBrand.Name + " settings file could not be read, so the defaults are in use. A copy was kept as " + FileName + ".damaged.";
+        }
+        catch
+        {
+            fresh.RecoveryNote = "Your " + AppBrand.Name + " settings file could not be read, so the defaults are in use.";
+        }
+
+        return fresh;
+    }
+
+    /// <summary>
+    /// v2.6: repairs values a hand-edited or older file can hold: null text and lists come back as
+    /// their defaults, and the maintenance schedule, tasks, last run and log are made valid.
+    /// </summary>
+    public void Validate()
+    {
+        var defaults = new StrapSettings();
+        foreach (System.Reflection.PropertyInfo p in typeof(StrapSettings).GetProperties())
+        {
+            if (!p.CanRead || !p.CanWrite || p.GetSetMethod() == null || p.GetIndexParameters().Length > 0) continue;
+            if (p.PropertyType.IsValueType) continue;
+            if (p.GetValue(this) == null && p.GetValue(defaults) is object fallback) p.SetValue(this, fallback);
+        }
+
+        MaintenanceSchedule = MaintenanceScheduler.Parse(MaintenanceSchedule).ToString();
+        MaintenanceTasks &= (int)(RobloxAccountManager.MaintenanceTasks.HealthScan | RobloxAccountManager.MaintenanceTasks.DiagnosticsRefresh |
+                                  RobloxAccountManager.MaintenanceTasks.SafeRepairs | RobloxAccountManager.MaintenanceTasks.ReportGeneration);
+        if (MaintenanceLastRunUtc is DateTime last && last > DateTime.UtcNow.AddDays(1)) MaintenanceLastRunUtc = null; // a clock or file error
+        MaintenanceLog = MaintenanceLog.Where(r => r != null).OrderByDescending(r => r.AtUtc).Take(MaintenanceScheduler.MaxLog).ToList();
     }
 
     public bool Save(string path)
@@ -356,7 +395,6 @@ public partial class Form1
     private CheckBox chkStrapTray = null!;
     private CheckBox chkStrapRememberSection = null!;
     private CheckBox chkStrapP2Bootstrapper = null!;
-    private CheckBox chkStrapP2AutoUpdate = null!;
     private CheckBox chkStrapP2RichPresence = null!;
     private CheckBox chkStrapBootSplash = null!;
     private Label lblStrapProtocolState = null!;
@@ -876,6 +914,7 @@ public partial class Form1
         health.Pages.Add(("Repair Wizard", tabYtzRepair)); // v2.4: next to the dashboard (sub-navigation)
         health.Pages.Add(("Diagnostics", tabYtzDiagnostics)); // v2.5: Diagnostics & Analytics Center
         health.Pages.Add(("Maintenance", tabYtzMaintenance)); // v2.5: Maintenance Suite
+        health.Pages.Add(("History", tabYtzHistory)); // v2.6: Day / Week / Month trends
         _strapSections.Add(health);
     }
 
@@ -1646,14 +1685,12 @@ public partial class Form1
             38, top + 94, 416, muted: true, StrapFonts.Small, height: 34);
         lblStrapProtocolState = AddStrapLabel(phase2, string.Empty, 38, top + 132, 416, muted: true, StrapFonts.Small, height: 34);
         lblStrapProtocolState.Tag = "dynamic";
-        chkStrapP2AutoUpdate = AddStrapCheck(phase2, "Strap-managed Roblox updates (planned, saved only)", 16, top + 174, 438);
 
         BuildYtzClientThemeCard(tabStrapAppearance, new Rectangle(498, 212, 470, 318)); // Phase 10 / v1.1
         BuildYtzPreviewCard(tabStrapAppearance, new Rectangle(16, 542, 952, 127));      // v1.1: compact
 
         chkStrapBootSplash.CheckedChanged += StrapAppearanceToggle_Changed;
         chkStrapP2Bootstrapper.CheckedChanged += StrapProtocolToggle_Changed;
-        chkStrapP2AutoUpdate.CheckedChanged += StrapAppearanceToggle_Changed;
 
         _strapTips?.SetToolTip(chkStrapP2Bootstrapper,
             "Writes HKCU\\Software\\Classes\\roblox-player (your user only, no admin). The previous Roblox handler is remembered and put back when you turn this off. Roblox updates re-register themselves; Strap re-applies this while it is on.");
@@ -1668,6 +1705,12 @@ public partial class Form1
         string dataFolder = Path.Combine(AppContext.BaseDirectory, FlagWatchdogEngine.StrapDataFolderName);
         _strapSettingsPath = Path.Combine(dataFolder, StrapSettings.FileName);
         _strapSettings = StrapSettings.Load(_strapSettingsPath);
+        if (_strapSettings.RecoveryNote is string note)
+        {
+            // v2.6: say so instead of silently starting over (shown once the window is up).
+            Shown += (_, _) => { lblStatus.Text = note; lblStatus.ForeColor = StrapPalette.Amber; };
+        }
+
         ResolveStrapAppMode(); // Phase 7: --solo / --multialt, saved mode, or the first-run default.
 
         _strapEngine = new FlagWatchdogEngine(dataFolder);
@@ -1816,7 +1859,6 @@ public partial class Form1
             chkStrapRememberSection.Checked = s.RememberSection;
             segStrapDensity.SetSelectedSilently(s.CompactRows ? 1 : 0);
             chkStrapP2Bootstrapper.Checked = s.Phase2Bootstrapper;
-            chkStrapP2AutoUpdate.Checked = s.Phase2AutoUpdate;
             chkStrapP2RichPresence.Checked = s.Phase2RichPresence;
             chkStrapBootSplash.Checked = s.BootstrapSplash;
             chkStrapModsEnabled.Checked = s.ModsEnabled;
@@ -2573,7 +2615,6 @@ public partial class Form1
 
         _strapSettings.RememberSection = chkStrapRememberSection.Checked;
         _strapSettings.BootstrapSplash = chkStrapBootSplash.Checked;
-        _strapSettings.Phase2AutoUpdate = chkStrapP2AutoUpdate.Checked;
         SaveStrapSettings();
     }
 
@@ -2659,6 +2700,7 @@ public partial class Form1
         ReapplyYtzV24Chrome(); // v2.4: Repair Wizard
         ReapplyYtzV25Chrome(); // v2.5: Diagnostics
         ReapplyYtzMaintenanceChrome(); // v2.5: Maintenance
+        ReapplyYtzHistoryChrome();     // v2.6: History
 
         pnlStrapSidebar.Invalidate(true);
         pnlStrapHeader.Invalidate(true);

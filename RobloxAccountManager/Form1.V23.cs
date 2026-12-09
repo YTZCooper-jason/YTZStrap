@@ -1,4 +1,4 @@
-// YTZStrap - Built by YTZ / Cooper_jason. Licensed under GPL-3.0 (see LICENSE).
+﻿// YTZStrap - Built by YTZ / Cooper_jason. Licensed under GPL-3.0 (see LICENSE).
 using System.Text.RegularExpressions;
 
 namespace RobloxAccountManager;
@@ -91,7 +91,7 @@ public partial class Form1
         Application.DoEvents();
     }
 
-    private ClientHealthInputs YtzHealthInputs()
+    private ClientHealthInputs YtzHealthInputs(bool background = false)
     {
         ServerSession? session = PickStrapPrimarySession();
         bool inGame = session != null && session.InGame && session.ServerIp.Length > 0;
@@ -124,7 +124,8 @@ public partial class Form1
             ActiveProfile = Regex.Replace(profile, "(?<=[a-z])(?=[A-Z])", " "),
             ActivePreset = preset?.ShortName,
             Theme = _ytzClientTheme,
-            ThemeSyncEnabled = _strapSettings.ClientThemeSync
+            ThemeSyncEnabled = _strapSettings.ClientThemeSync,
+            Background = background
         };
     }
 }

@@ -69,6 +69,7 @@ public partial class Form1
                         if (page == tabYtzRepair) await WaitForYtzRepairSampleAsync(); // v2.4
                         if (page == tabYtzDiagnostics) await WaitForYtzDiagnosticsSampleAsync(); // v2.5
                         if (page == tabYtzMaintenance) await WaitForYtzMaintenanceSampleAsync(); // v2.5
+            if (page == tabYtzHistory) await WaitForYtzHistorySampleAsync(); // v2.6
                         string name = (mode == AppModeSolo ? "Solo" : "MultiAlt") + " - " + _strapSections[s].Title + " - " + _strapSections[s].Pages[p].Label;
                         List<string> found = AuditYtzPage(page);
                         if (page == tabYtzWinOpt) found.AddRange(AuditYtzWinOptButtonLabels()); // v2.2: both labels fit
@@ -196,6 +197,7 @@ public partial class Form1
         problems += await Check(new SniperFiltersDialog(filters, () => { }), "Window - Sniper Filters");
         problems += await Check(new SquadRoutinesDialog(SquadRoutineManager.Templates(), new[] { "Farm", "Main" }, DescribeYtzRoutineGroup), "Window - Squad Routines");
         problems += await Check(new WhatsNewDialog(AppBrand.Version), "Window - What's New");
+        problems += await Check(new WhatsNewDialog(AppBrand.Version, welcome: true), "Window - Welcome"); // v2.6 first run
 
         // v1.9: the Per-Game Profiles editor, on an empty scratch manager (nothing is read or saved).
         var demoProfiles = new GameProfileManager(Path.Combine(folder, "demo-game-profiles"));

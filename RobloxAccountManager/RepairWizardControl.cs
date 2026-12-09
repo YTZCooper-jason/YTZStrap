@@ -238,26 +238,35 @@ public sealed class RepairWizardControl : UserControl
             ? "No active issues"
             : candidates.Count + " active issue" + (candidates.Count == 1 ? "" : "s") + " · " + safe + " safe to fix";
 
-        _gridIssues.SuspendLayout();
-        _gridIssues.Rows.Clear();
-        foreach (RepairCandidate c in candidates)
+        if (GridRefresh.Changed(_gridIssues, candidates.Select(c => c.Severity + "|" + c.Issue.Label + "|" + c.Issue.Value + "|" + c.Issue.Detail + "|" + c.RecommendedFix + "|" + c.Availability)))
         {
-            int row = _gridIssues.Rows.Add(c.Severity, c.Issue.Label + ": " + c.Issue.Value, c.Issue.Detail, c.RecommendedFix, c.Availability);
-            DataGridViewRow r = _gridIssues.Rows[row];
-            r.Tag = c; // Colored in CellFormatting.
-            foreach (DataGridViewCell cell in r.Cells) cell.ToolTipText = c.Issue.Label + ": " + c.Issue.Value + "\n" + c.RecommendedFix;
-        }
-
-        _gridIssues.ClearSelection();
-        if (selected != null)
-        {
-            foreach (DataGridViewRow r in _gridIssues.Rows)
+            _gridIssues.SuspendLayout();
+            _gridIssues.Rows.Clear();
+            foreach (RepairCandidate c in candidates)
             {
-                if (r.Tag is RepairCandidate c && c.Issue.Id == selected) r.Selected = true;
+                int row = _gridIssues.Rows.Add(c.Severity, c.Issue.Label + ": " + c.Issue.Value, c.Issue.Detail, c.RecommendedFix, c.Availability);
+                DataGridViewRow r = _gridIssues.Rows[row];
+                r.Tag = c; // Colored in CellFormatting.
+                foreach (DataGridViewCell cell in r.Cells) cell.ToolTipText = c.Issue.Label + ": " + c.Issue.Value + "\n" + c.RecommendedFix;
             }
+
+            _gridIssues.ClearSelection();
+            if (selected != null)
+            {
+                foreach (DataGridViewRow r in _gridIssues.Rows)
+                {
+                    if (r.Tag is RepairCandidate c && c.Issue.Id == selected) r.Selected = true;
+                }
+            }
+
+            _gridIssues.ResumeLayout();
+        }
+        else
+        {
+            // v2.6: same rows: only the row tags move to the new candidates (the selection is kept as it is).
+            for (int i = 0; i < _gridIssues.Rows.Count && i < candidates.Count; i++) _gridIssues.Rows[i].Tag = candidates[i];
         }
 
-        _gridIssues.ResumeLayout();
         UpdateButtons();
         LayoutWizard();
     }
@@ -266,6 +275,7 @@ public sealed class RepairWizardControl : UserControl
     public void ShowHistory(IReadOnlyList<RepairHistoryEntry> history)
     {
         if (IsDisposed) return;
+        if (!GridRefresh.Changed(_gridHistory, history.Select(e => e.AtUtc.Ticks + "|" + e.Success + "|" + e.Notes))) return; // v2.6: unchanged
 
         _gridHistory.SuspendLayout();
         _gridHistory.Rows.Clear();

@@ -51,6 +51,47 @@ public readonly record struct RepairActivityBucket(DateTime StartUtc, int Succee
     public int Total => Succeeded + Failed;
 }
 
+/// <summary>v2.6: the History page's periods.</summary>
+public enum HistoryPeriod
+{
+    Day,
+    Week,
+    Month
+}
+
+/// <summary>
+/// v2.6: one period of the History page: the score points recorded in it (from the existing
+/// stores: the live last hour, saved snapshots and maintenance runs) and the repairs in it.
+/// </summary>
+public sealed record PeriodTrend(
+    HistoryPeriod Period,
+    DateTime StartUtc,
+    IReadOnlyList<(DateTime AtUtc, int Score)> Scores,
+    int? Average,
+    int? Best,
+    int? Worst,
+    int? Change,
+    int Repairs,
+    int RepairsFailed,
+    int RepairsAutoHeal,
+    string MostCommonIssue,
+    int MostCommonIssueCount,
+    IReadOnlyList<RepairActivityBucket> Activity,
+    int SnapshotPoints,
+    int MaintenancePoints,
+    int LivePoints)
+{
+    public int RepairsSucceeded => Repairs - RepairsFailed;
+
+    /// <summary>"↑ +6", "↓ −4", "→ steady" or "Not enough data".</summary>
+    public string ChangeText => Change switch
+    {
+        null => "Not enough data",
+        > 0 and var c => "↑ +" + c,
+        < 0 and var c => "↓ −" + (-c),
+        _ => "→ steady"
+    };
+}
 /// <summary>
 /// v2.5: the Diagnostics &amp; Analytics Center's numbers. Pure functions over the existing
 /// stores: ClientHealthMonitor.History (scores) and RepairHistoryManager.Entries (repairs). No
@@ -134,6 +175,85 @@ public static class DiagnosticsAnalyzer
         entries.Where(e => (e.IssueLabel.Length > 0 ? e.IssueLabel : e.Issue.ToString()) == name).Select(e => (HealthCheckId?)e.Issue).FirstOrDefault();
 
     /// <summary>Repairs per hour, the last <paramref name="hours"/> hours, oldest first (the current hour last).</summary>
+    public static TimeSpan LengthOf(HistoryPeriod period) => period switch
+    {
+        HistoryPeriod.Week => TimeSpan.FromDays(7),
+        HistoryPeriod.Month => TimeSpan.FromDays(30),
+        _ => TimeSpan.FromDays(1)
+    };
+
+    /// <summary>
+    /// v2.6: a Day / Week / Month view from what is already stored: score points from the live
+    /// history (last hour), saved snapshots and maintenance runs, and repairs from the repair
+    /// history. No storage of its own. The change compares the first and last quarter of the
+    /// points, so one odd reading does not swing it.
+    /// </summary>
+    public static PeriodTrend Trend(HistoryPeriod period, DateTime nowUtc,
+        IReadOnlyList<(DateTime AtUtc, int Score)> live,
+        IEnumerable<(DateTime AtUtc, int Score)> snapshots,
+        IEnumerable<(DateTime AtUtc, int Score)> maintenance,
+        IReadOnlyList<RepairHistoryEntry> repairs)
+    {
+        DateTime start = nowUtc - LengthOf(period);
+        bool InPeriod(DateTime at) => at >= start && at <= nowUtc.AddMinutes(1);
+        static bool Valid(int score) => score is >= 1 and <= 100;
+
+        List<(DateTime AtUtc, int Score)> livePoints = live.Where(p => InPeriod(p.AtUtc) && Valid(p.Score)).ToList();
+        List<(DateTime AtUtc, int Score)> snapPoints = snapshots.Where(p => InPeriod(p.AtUtc) && Valid(p.Score)).ToList();
+        List<(DateTime AtUtc, int Score)> maintPoints = maintenance.Where(p => InPeriod(p.AtUtc) && Valid(p.Score)).ToList();
+
+        // The Day view keeps every live point; longer views thin the live hour to one point per 5 minutes.
+        IEnumerable<(DateTime AtUtc, int Score)> liveForView = period == HistoryPeriod.Day
+            ? livePoints
+            : livePoints.GroupBy(p => p.AtUtc.Ticks / TimeSpan.FromMinutes(5).Ticks)
+                .Select(g => (g.Last().AtUtc, (int)Math.Round(g.Average(p => p.Score))));
+
+        List<(DateTime AtUtc, int Score)> scores = liveForView.Concat(snapPoints).Concat(maintPoints)
+            .OrderBy(p => p.AtUtc).ToList();
+
+        int? average = scores.Count == 0 ? null : (int)Math.Round(scores.Average(p => p.Score));
+        int? best = scores.Count == 0 ? null : scores.Max(p => p.Score);
+        int? worst = scores.Count == 0 ? null : scores.Min(p => p.Score);
+        int? change = null;
+        if (scores.Count >= 2 && scores[^1].AtUtc - scores[0].AtUtc >= TimeSpan.FromMinutes(10))
+        {
+            int quarter = Math.Max(1, scores.Count / 4);
+            change = (int)Math.Round(scores.Skip(scores.Count - quarter).Average(p => p.Score) - scores.Take(quarter).Average(p => p.Score));
+        }
+
+        List<RepairHistoryEntry> inPeriod = repairs.Where(e => InPeriod(e.AtUtc)).ToList();
+        var common = inPeriod.GroupBy(e => e.IssueLabel.Length > 0 ? e.IssueLabel : e.Issue.ToString())
+            .OrderByDescending(g => g.Count()).ThenByDescending(g => g.Max(e => e.AtUtc)).FirstOrDefault();
+
+        IReadOnlyList<RepairActivityBucket> activity = period == HistoryPeriod.Day
+            ? HourlyActivity(repairs, nowUtc, 24)
+            : DailyActivity(repairs, nowUtc, period == HistoryPeriod.Week ? 7 : 30);
+
+        return new PeriodTrend(period, start, scores, average, best, worst, change,
+            inPeriod.Count, inPeriod.Count(e => !e.Success), inPeriod.Count(e => e.Automatic),
+            common?.Key ?? "None", common?.Count() ?? 0, activity,
+            snapPoints.Count, maintPoints.Count, livePoints.Count);
+    }
+
+    /// <summary>v2.6: repairs per local day for the last <paramref name="days"/> days, oldest first.</summary>
+    public static IReadOnlyList<RepairActivityBucket> DailyActivity(IReadOnlyList<RepairHistoryEntry> entries, DateTime nowUtc, int days)
+    {
+        DateTime today = nowUtc.ToLocalTime().Date;
+        DateTime first = today.AddDays(-(days - 1));
+        var succeeded = new int[days];
+        var failed = new int[days];
+        foreach (RepairHistoryEntry e in entries)
+        {
+            int index = (int)(e.AtUtc.ToLocalTime().Date - first).TotalDays;
+            if (index < 0 || index >= days) continue;
+            if (e.Success) succeeded[index]++;
+            else failed[index]++;
+        }
+
+        var buckets = new List<RepairActivityBucket>(days);
+        for (int i = 0; i < days; i++) buckets.Add(new RepairActivityBucket(first.AddDays(i).ToUniversalTime(), succeeded[i], failed[i]));
+        return buckets;
+    }
     public static IReadOnlyList<RepairActivityBucket> HourlyActivity(IReadOnlyList<RepairHistoryEntry> entries, DateTime nowUtc, int hours = 24)
     {
         DateTime currentHour = new(nowUtc.Year, nowUtc.Month, nowUtc.Day, nowUtc.Hour, 0, 0, DateTimeKind.Utc);

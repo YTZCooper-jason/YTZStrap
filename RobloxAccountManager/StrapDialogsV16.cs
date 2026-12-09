@@ -379,18 +379,37 @@ public sealed class WhatsNewDialog : StrapDialogBase
 {
     public static readonly IReadOnlyList<(string Title, string Text)> Highlights = new[]
     {
-        // v2.5 highlights (with the v2.4 essentials).
-        ("Maintenance Suite", "Health & Diagnostics > Maintenance: scheduled maintenance at startup, daily or weekly, or Run Now."),
-        ("Smart Recommendations", "What to do next, with the reason, severity and action, from your health and repair history."),
-        ("Health Snapshots", "Save, load and compare snapshots: score, issue and repair differences, improved or declined."),
-        ("Diagnostic Package", "One .zip with the report and health, repair, analytics and snapshot summaries, privacy-scrubbed."),
-        ("Diagnostics & Analytics Center", "Last-hour history, health and repair graphs, recent issues and repairs, repair analytics."),
-        ("Repair Wizard & Auto Heal", "Safe one-click repairs and optional Auto Heal (once per issue a day), all in a local history."),
-        ("Polish", "Full sidebar labels and credit line, tidier status lines, and consistent cards across the health pages.")
+        // v2.6 highlights (a quality release, with the v2.5 essentials).
+        ("History: Day, Week, Month", "Health & Diagnostics > History: health and repair trends from what is already stored on this PC."),
+        ("Clearer Recommendations", "Each one says how many score points it costs, grouped by area and ordered by severity and impact."),
+        ("Lighter Health Checks", "One network scan per check and background checks every 5 minutes: less work while you play."),
+        ("Safer Settings & History", "A damaged settings or history file is kept as a .damaged copy and you are told, not silently reset."),
+        ("Easier Keyboard Use", "A clearer focus ring on every button, Home / End on choice bars, and screen reader labels."),
+        ("Welcome for New Installs", "A short first-run guide to where to start, the two modes, help tooltips and privacy."),
+        ("Maintenance Suite (v2.5)", "Scheduled maintenance, snapshots, smart recommendations and the privacy-scrubbed diagnostic package.")
     };
 
-    public WhatsNewDialog(string version)
-        : base("What's New in " + AppBrand.Name + " v" + version, new Size(580, 584))
+    /// <summary>
+    /// v2.6: the first-run Welcome (a new install has no "what's new"): where to start, in the same
+    /// dialog. Works in both modes, so it names sidebar sections both modes share.
+    /// </summary>
+    public static readonly IReadOnlyList<(string Title, string Text)> WelcomeItems = new[]
+    {
+        ("Start Here", "Solo Strap: pick an account and a game on Home & Launch, then Launch. Multi-Alt: add accounts first."),
+        ("Two Modes", "Switch between Solo Strap and Multi-Alt at the top of the sidebar at any time. Settings are kept."),
+        ("Faster Games", "Presets and Windows Optimization tune Roblox and Windows. Every change is backed up and can be undone."),
+        ("Health & Diagnostics", "A live health score with safe one-click repairs, history, maintenance and recommendations."),
+        ("Make It Yours", "Appearance and Mods, Sky & Audio change how Roblox looks and sounds in " + AppBrand.Name + "'s own client copy."),
+        ("Hover for Help", "Settings explain themselves when you hover over them. Badges mark the recommended and beginner-safe ones."),
+        ("Private by Design", "Everything stays on this PC: no telemetry, nothing uploaded. Updates come only from GitHub Releases.")
+    };
+
+    public WhatsNewDialog(string version) : this(version, welcome: false)
+    {
+    }
+
+    public WhatsNewDialog(string version, bool welcome)
+        : base((welcome ? "Welcome to " : "What's New in ") + AppBrand.Name + " v" + version, new Size(580, 584))
     {
         BackColor = StrapPalette.Base;
 
@@ -411,7 +430,7 @@ public sealed class WhatsNewDialog : StrapDialogBase
 
         var title = new Label
         {
-            Text = "What's New in " + AppBrand.Name + " v" + version,
+            Text = (welcome ? "Welcome to " : "What's New in ") + AppBrand.Name + " v" + version,
             Font = StrapFonts.AppTitle,
             ForeColor = StrapPalette.DefaultAccent,
             BackColor = Color.Transparent,
@@ -435,7 +454,7 @@ public sealed class WhatsNewDialog : StrapDialogBase
         header.Controls.Add(credit);
 
         int y = 100;
-        foreach ((string head, string text) in Highlights)
+        foreach ((string head, string text) in welcome ? WelcomeItems : Highlights)
         {
             var mark = new Label
             {
@@ -452,6 +471,20 @@ public sealed class WhatsNewDialog : StrapDialogBase
             body.AutoEllipsis = false;
             body.UseMnemonic = false;
             y += 60;
+        }
+
+        if (welcome)
+        {
+            // Shown once on a new install: one clear way out.
+            StrapButton start = AddButton("Get Started", 402, 532, 150);
+            start.Click += (_, _) =>
+            {
+                DontShowAgain = true;
+                DialogResult = DialogResult.OK;
+                Close();
+            };
+            AcceptButton = null;
+            return;
         }
 
         StrapButton dontShow = AddButton("Don't show again for this version", 28, 532, 300);

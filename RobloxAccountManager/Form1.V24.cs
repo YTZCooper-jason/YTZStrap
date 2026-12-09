@@ -342,7 +342,7 @@ public partial class Form1
             // v2.5 heartbeat: a read-only sample for the health history (skipped while a health page polls anyway).
             bool pagePolls = tabMain.SelectedTab == tabYtzHealth || tabMain.SelectedTab == tabYtzRepair ||
                              tabMain.SelectedTab == tabYtzDiagnostics || tabMain.SelectedTab == tabYtzMaintenance;
-            ClientHealthSnapshot? snapshot = pagePolls ? _ytzHealthMonitor.Latest : await _ytzHealthMonitor.SampleAsync(YtzHealthInputs());
+            ClientHealthSnapshot? snapshot = pagePolls ? _ytzHealthMonitor.Latest : await _ytzHealthMonitor.SampleAsync(YtzHealthInputs(background: true));
             if (snapshot == null || snapshot.TakenUtc == DateTime.MinValue || IsDisposed) return;
 
             // v2.5: scheduled maintenance rides on the same tick (one run per due time; it has its own safe repairs).

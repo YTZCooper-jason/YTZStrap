@@ -141,10 +141,10 @@ public sealed class MaintenanceCenterControl : UserControl
 
         // Recommendations.
         _gridRecs = NewGrid("gridMaintRecommendations");
-        AddColumn(_gridRecs, "colRecSeverity", "Severity", 62);
-        AddColumn(_gridRecs, "colRecTitle", "Recommendation", 150);
-        AddColumn(_gridRecs, "colRecReason", "Reason", 190);
-        AddColumn(_gridRecs, "colRecAction", "Suggested Action", 230);
+        AddColumn(_gridRecs, "colRecSeverity", "Severity", 58);
+        AddColumn(_gridRecs, "colRecTitle", "Recommendation", 182);
+        AddColumn(_gridRecs, "colRecReason", "Reason", 206);
+        AddColumn(_gridRecs, "colRecAction", "Suggested Action", 186);
         _gridRecs.CellFormatting += (_, e) =>
         {
             if (e.RowIndex < 0 || e.ColumnIndex != 0 || e.CellStyle == null || _gridRecs.Rows[e.RowIndex].Tag is not MaintenanceRecommendation r) return;
@@ -327,17 +327,20 @@ public sealed class MaintenanceCenterControl : UserControl
 
     public void ShowRecommendations(IReadOnlyList<MaintenanceRecommendation> recs, HealthHistoryStats stats, RepairAnalytics analytics)
     {
-        _gridRecs.SuspendLayout();
-        _gridRecs.Rows.Clear();
-        foreach (MaintenanceRecommendation r in recs)
+        if (GridRefresh.Changed(_gridRecs, recs.Select(r => r.SeverityName + "|" + r.Title + "|" + r.Reason + "|" + r.SuggestedAction + "|" + r.Area + "|" + r.Impact)))
         {
-            int row = _gridRecs.Rows.Add(r.SeverityName, r.Title, r.Reason, r.SuggestedAction);
-            _gridRecs.Rows[row].Tag = r;
-            foreach (DataGridViewCell cell in _gridRecs.Rows[row].Cells) cell.ToolTipText = r.Title + "\n" + r.Reason + "\nSuggested: " + r.SuggestedAction;
-        }
+            _gridRecs.SuspendLayout();
+            _gridRecs.Rows.Clear();
+            foreach (MaintenanceRecommendation r in recs)
+            {
+                int row = _gridRecs.Rows.Add(r.SeverityName, r.Title, r.Reason, r.SuggestedAction);
+                _gridRecs.Rows[row].Tag = r;
+                foreach (DataGridViewCell cell in _gridRecs.Rows[row].Cells) cell.ToolTipText = r.Title + "\n" + r.Explain();
+            }
 
-        _gridRecs.ClearSelection();
-        _gridRecs.ResumeLayout();
+            _gridRecs.ClearSelection();
+            _gridRecs.ResumeLayout();
+        }
 
         MaintenanceRecommendation? top = recs.FirstOrDefault();
         int critical = recs.Count(r => r.Severity == RecommendationSeverity.Critical);
@@ -354,7 +357,7 @@ public sealed class MaintenanceCenterControl : UserControl
         _summaryText[3] = analytics.Total == 0 ? "No repairs recorded yet"
             : "Most failed repair: " + analytics.MostFailedRepair + (analytics.MostFailedRepairCount > 0 ? " (" + analytics.MostFailedRepairCount + "x)" : string.Empty);
         _summaryRows[3].Dot.ForeColor = analytics.MostFailedRepairCount > 0 ? StrapPalette.Coral : StrapPalette.Emerald;
-        _tips.SetToolTip(_summaryRows[0].Text, top == null ? string.Empty : top.Reason + "\nSuggested: " + top.SuggestedAction);
+        _tips.SetToolTip(_summaryRows[0].Text, top == null ? string.Empty : top.Explain());
         for (int i = 1; i < _summaryRows.Length; i++) _tips.SetToolTip(_summaryRows[i].Text, _summaryText[i]);
         LayoutCenter();
     }

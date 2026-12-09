@@ -766,9 +766,22 @@ public partial class Form1
         string current = AppBrand.Version;
         if (_ytzFreshInstall)
         {
-            // A new install has nothing to compare with: remember this version quietly.
+            // A new install has nothing to compare with: remember this version, and (v2.6) say
+            // where to start once instead of showing nothing.
             _strapSettings.LastSeenVersion = current;
             SaveStrapSettings();
+            if (StartupOptions.LayoutAuditFolder != null) return;
+
+            var welcomeTimer = new System.Windows.Forms.Timer { Interval = 1500 };
+            welcomeTimer.Tick += (_, _) =>
+            {
+                welcomeTimer.Stop();
+                welcomeTimer.Dispose();
+                if (IsDisposed || !Visible) return;
+                using var welcome = new WhatsNewDialog(current, welcome: true);
+                welcome.ShowDialog(this);
+            };
+            welcomeTimer.Start();
             return;
         }
 

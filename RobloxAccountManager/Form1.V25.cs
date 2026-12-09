@@ -55,6 +55,7 @@ public partial class Form1
         FormClosed += (_, _) => _ytzDiagnosticsTimer?.Stop();
 
         BuildYtzV25MaintenancePage(); // v2.5 Maintenance Suite
+        BuildYtzV26HistoryPage();     // v2.6 History (Day / Week / Month)
         PolishYtzSidebarCredit();      // v2.5 UI polish
     }
 

@@ -1,52 +1,40 @@
-## What's new in v2.5
+## What's new in v2.6
 
-The sidebar section is now **Health & Diagnostics**, with four pages: **Health Dashboard**, **Repair Wizard**, **Diagnostics** and **Maintenance**. All four work the same in Solo Strap and Multi-Alt.
+v2.6 is a quality release: it improves what is already in YTZStrap instead of adding major new systems.
 
-### Diagnostics & Analytics Center
-- **Current Health:** the score, its band, the number of active issues, and **Export Diagnostic Package**.
-- **Health History:** the current, best, worst and average score, and the **last-hour trend** (for example ↑ +6).
-- **Health Score Over Time:** the last 60 minutes as a line graph, with the Excellent / Good / Needs Attention thresholds marked.
-- **Repair Activity Over Time:** repairs per hour over the last 24 hours, with successful and failed repairs shown in separate colours.
-- **Recent Issues**, **Recent Repairs**, and **Repair Analytics**: most common issue, most successful repair, and Auto Heal, manual, failed and total repairs.
+### History: Day, Week and Month
+- A new **History** page in **Health & Diagnostics**, in both Solo Strap and Multi-Alt.
+- Pick **Day**, **Week** or **Month** to see:
+  - the average, best and worst score, the change over the period, and the number of score points;
+  - a health score graph with the Excellent / Good / Needs Attention lines;
+  - repairs in the period (succeeded, failed, by Auto Heal, most repaired issue), and repair activity per hour or per day.
+- Built only from what YTZStrap already stores on this PC: the live last hour, saved snapshots, maintenance runs and the repair history. No new storage, and nothing is uploaded.
+- **Where This Comes From** shows how many points each source gave, and **Save Snapshot Now** adds today's score.
 
-### Maintenance Suite
-- **Scheduled Maintenance:** choose **Disabled**, **Run at Startup**, **Daily** or **Weekly**, and the tasks to run:
-  - **Health Scan:** a fresh, full health check.
-  - **Diagnostics Refresh:** recomputes history, analytics and recommendations.
-  - **Safe Repairs:** the same safe repairs and limits as Auto Heal.
-  - **Save Report:** a privacy-scrubbed report in `StrapData\Reports` (the newest 10 are kept).
-- **Run Maintenance Now** runs the selected tasks once.
-- Each scheduled time runs once:
-  - A failed run is not retried in a loop.
-  - A missed daily or weekly run happens once at the next start.
-  - Safe repairs still run at most once per issue a day and never change Windows settings.
-- The **Next Scheduled Maintenance** and **Recent Maintenance Activity** cards show when the next run is due and what the last runs did.
+### Clearer recommendations
+- Each recommendation now says **how many score points its issue costs**, and whether the issue keeps coming back.
+- Severity follows the issue's own health level and goes **up one step when an issue keeps recurring**. Wi-Fi alone stays informational, because it is your choice.
+- Recommendations are **grouped by area** (Overall, System, Network, YTZStrap, Repairs) and ordered by severity, then by impact.
+- The tooltips and the diagnostic package show the area, severity and impact of each one.
 
-### Smart Recommendations
-- Recommendations come from your health and repair history: the most common issue, the most failed repair, how often repairs ran this week, the health trend and the average score.
-- Each one shows the **recommendation**, its **reason**, **severity** and a **suggested action**. Examples: *Run Windows Optimization*, *Review Theme Sync*, *Investigate Network Health*, *Rebuild Isolated Client*.
-- The **Recommendation Summary** card shows the top item and the counts by severity.
-- Recommendations come from built-in rules on this PC: no AI service and no cloud.
+### Performance
+- **Lighter health checks.** Each check now reads the network adapter once instead of three times. A typical refresh went from about 65 ms to about 41 ms.
+- **Fewer background checks.** While no health page is open, the slower checks (power plan, theme, isolated client) run every 5 minutes instead of every minute, so the once-a-minute health check starts powercfg 12 times an hour instead of 60.
+- **Snapshots are read once.** The Maintenance and History pages no longer re-read every snapshot file on each refresh: listing 30 snapshots went from about 50 ms to under 1 ms, and a diagnostic package builds about 10x faster.
+- **Steadier grids.** The Repair Wizard and Maintenance grids only rebuild when their rows actually change, so scrolling, selection and tooltips stay put between refreshes.
 
-### Health Snapshots
-- **Save Snapshot** stores the score, band, active issues, a diagnostics summary and repair statistics in `StrapData\Snapshots` (the newest 30 are kept).
-- **Load Snapshot** picks a baseline. **Compare** shows the score, issue count and repair count differences since then, with an *Improved* / *Declined* verdict and the resolved and new issues.
-- Snapshots contain no names, paths or addresses.
+### Reliability
+- **Damaged files are kept.** A damaged settings file or repair history is no longer silently overwritten. A copy is kept as `.damaged`, and a damaged settings file is reported in the status bar.
+- **Settings are checked on load.** Empty values come back as their defaults. The maintenance schedule, tasks, last run and log are made valid.
+- **Repair history is cleaned on load.** Entries without a time or dated in the future are dropped, and the newest 200 are kept in order.
+- **Snapshots are safer.** They are written to a temporary file first, so a crash never leaves half a file. Hand-edited snapshots with missing parts still load, with their score and band made consistent.
 
-### Export Diagnostic Package
-- Saves `YTZStrap-Diagnostic-Package-YYYYMMDD-HHMMSS.zip` wherever you choose. It contains:
-  - the Diagnostic Report
-  - a Health Summary
-  - a Repair History Summary
-  - an Analytics Summary (with recommendations)
-  - Snapshot Information
-- User names, machine names, file paths, IP addresses and other personal information are removed. Nothing is uploaded.
+### Accessibility
+- **Visible keyboard focus.** Every button shows a clear focus ring, including the gold buttons, where it used to be invisible. Choice bars show a stronger focus border.
+- **Home / End** jump to the first and last choice on choice bars.
+- **Screen readers** announce buttons, sidebar pages, choice bars (with the selected choice), sliders and graphs correctly.
 
-### Polish
-- Long sidebar labels such as "Windows Optimization" are now shown in full, and so is the sidebar credit line, "Built by YTZ / Cooper_jason".
-- Tidier status lines and spacing across the health pages, the Repair Wizard and the Diagnostics Center.
-
-### Under the hood
-- Everything is built on the existing health monitor, repair history, analytics and Auto Heal timer. There is no second monitor and no duplicate storage.
-- The health history keeps one score every 15 seconds for the last hour. A light, read-only health sample runs once a minute.
-- During automated checks (`--layout-audit`), no maintenance runs and no files are written. With `--no-background-tune`, no repair runs.
+### Onboarding and polish
+- **New installs** see a short **Welcome** once: where to start, the two modes, faster games, health, customization, help tooltips and privacy.
+- The unused "Strap-managed Roblox updates (coming soon)" setting was removed. Older settings files still load.
+- A shorter Health & Diagnostics subtitle fits beside its five pages, and the recommendation columns are rebalanced so titles fit.

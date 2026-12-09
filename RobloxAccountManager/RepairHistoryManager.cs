@@ -123,10 +123,32 @@ public sealed class RepairHistoryManager
             _entries = File.Exists(_path)
                 ? JsonSerializer.Deserialize<List<RepairHistoryEntry>>(File.ReadAllText(_path), JsonOptions) ?? new List<RepairHistoryEntry>()
                 : new List<RepairHistoryEntry>();
+
+            // v2.6: drop entries a hand-edited or damaged file can hold (null, no time, in the future);
+            // newest first, at most MaxEntries.
+            DateTime limit = DateTime.UtcNow.AddDays(1);
+            _entries = _entries.Where(e => e != null && e.AtUtc != default && e.AtUtc < limit)
+                .OrderByDescending(e => e.AtUtc).Take(MaxEntries).ToList();
+            foreach (RepairHistoryEntry e in _entries)
+            {
+                e.IssueLabel ??= string.Empty;
+                e.ActionTaken ??= string.Empty;
+                e.Notes ??= string.Empty;
+            }
         }
         catch
         {
-            _entries = new List<RepairHistoryEntry>(); // A damaged file starts over (it is only a log).
+            // A damaged file starts over (it is only a log); v2.6: a copy is kept, not overwritten.
+            try
+            {
+                File.Copy(_path, _path + ".damaged", overwrite: true);
+            }
+            catch
+            {
+                // Nothing more to keep.
+            }
+
+            _entries = new List<RepairHistoryEntry>();
         }
 
         return _entries;

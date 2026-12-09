@@ -209,4 +209,11 @@ public sealed class ClientHealthInputs
     public string? ActivePreset { get; init; }
     public ClientThemeSyncManager? Theme { get; init; }
     public bool ThemeSyncEnabled { get; init; }
+
+    /// <summary>
+    /// v2.6: true for the one-minute heartbeat while no health page is open. Its slow checks (powercfg,
+    /// the theme manifest, the isolated client) then live five minutes instead of one, so the
+    /// heartbeat no longer starts powercfg every minute.
+    /// </summary>
+    public bool Background { get; init; }
 }

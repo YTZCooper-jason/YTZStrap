@@ -58,7 +58,7 @@ public partial class Form1
                 "Home & Launch" => "Pick an account and a game, then press Launch",
                 "Presets" => "1-click setups: low latency, potato alts, maximum graphics, AFK grind and more", // v2.0
                 "Windows Optimization" => "Tune Windows itself for lower latency and smoother frames: backed up and restorable in one click", // v2.1
-                "Health & Diagnostics" => "A live 0-100 health score, safe one-click repairs, history, graphs and a diagnostic report", // v2.3-v2.5
+                "Health & Diagnostics" => "Live health score, safe repairs, maintenance and history", // v2.3-v2.6 (v2.6: fits beside five pages)
                 _ => section.Subtitle
             };
         }
@@ -142,7 +142,6 @@ public partial class Form1
         YtzSetting(chkStrapRememberSection, "Reopen the page I used last", StrapBadge.None, null);
         YtzSetting(chkStrapBootSplash, "Show a loading window while Roblox starts", StrapBadge.BeginnerSafe, null);
         YtzSetting(chkStrapP2Bootstrapper, "Use " + AppBrand.Name + " for Play on Roblox.com", StrapBadge.None, null);
-        YtzSetting(chkStrapP2AutoUpdate, "Let " + AppBrand.Name + " manage Roblox updates (coming soon)", StrapBadge.None, null);
 
         YtzSetting(chkStrapModsEnabled, "Use my Mods folder in Roblox (every launch)", StrapBadge.Recommended,
             "Copies your own files from StrapData\\Mods into Roblox right before it starts. Originals are backed up first.");

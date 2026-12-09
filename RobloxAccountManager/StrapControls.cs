@@ -301,6 +301,7 @@ public sealed class StrapNavButton : StrapControlBase
         Cursor = Cursors.Hand;
         TabStop = true;
         SetStyle(ControlStyles.Selectable, true);
+        AccessibleRole = AccessibleRole.PageTab; // v2.6
     }
 
     [DefaultValue("")]
@@ -432,6 +433,7 @@ public sealed class StrapButton : StrapControlBase
         SetStyle(ControlStyles.Selectable | ControlStyles.StandardClick, true);
         Font = StrapFonts.BodySemibold;
         Size = new Size(140, 32);
+        AccessibleRole = AccessibleRole.PushButton; // v2.6: screen readers announce it as a button
     }
 
     [DefaultValue(ButtonKind.Primary)]
@@ -529,8 +531,14 @@ public sealed class StrapButton : StrapControlBase
 
             if (Focused && ShowFocusCues)
             {
-                using var focus = new Pen(Color.FromArgb(200, StrapPalette.Blend(StrapPalette.Accent, Color.White, 0.35f)), 1.5f);
-                g.DrawPath(focus, path);
+                // v2.6: an inset ring in a color that contrasts with the fill (the button's own text
+                // color on accent buttons, where an accent ring was invisible), scaled with DPI.
+                Color ring = accentFill && Enabled ? text : StrapPalette.Blend(StrapPalette.Accent, Color.White, 0.2f);
+                float inset = Math.Max(2f, S(2));
+                var inner = new RectangleF(rect.X + inset, rect.Y + inset, rect.Width - 2 * inset, rect.Height - 2 * inset);
+                using GraphicsPath ringPath = StrapUi.RoundedRect(inner, Math.Max(1, S(6) - (int)inset));
+                using var focus = new Pen(Color.FromArgb(230, ring), Math.Max(1.5f, S(2) * 0.85f)) { DashStyle = DashStyle.Solid };
+                g.DrawPath(focus, ringPath);
             }
         }
 
@@ -929,9 +937,18 @@ public sealed class StrapSegmented : StrapControlBase
         TabStop = true;
         SetStyle(ControlStyles.Selectable, true);
         Cursor = Cursors.Hand;
+        AccessibleRole = AccessibleRole.PageTabList; // v2.6
     }
 
     public event EventHandler? SelectedIndexChanged;
+
+    /// <summary>v2.6: screen readers read the choices and the selected one.</summary>
+    private void UpdateAccessibleText()
+    {
+        AccessibleDescription = _selectedIndex >= 0 && _selectedIndex < _items.Count
+            ? "Selected: " + _items[_selectedIndex] + " (" + (_selectedIndex + 1) + " of " + _items.Count + "). Left and Right arrows change it."
+            : null;
+    }
 
     public IReadOnlyList<string> Items => _items;
 
@@ -941,6 +958,7 @@ public sealed class StrapSegmented : StrapControlBase
         _items.AddRange(items);
         _selectedIndex = _items.Count == 0 ? -1 : Math.Clamp(selectedIndex, 0, _items.Count - 1);
         _hoverIndex = -1;
+        UpdateAccessibleText();
         Invalidate();
     }
 
@@ -966,6 +984,7 @@ public sealed class StrapSegmented : StrapControlBase
             int next = _items.Count == 0 ? -1 : Math.Clamp(value, 0, _items.Count - 1);
             if (next == _selectedIndex) return;
             _selectedIndex = next;
+            UpdateAccessibleText();
             Invalidate();
             SelectedIndexChanged?.Invoke(this, EventArgs.Empty);
         }
@@ -975,6 +994,7 @@ public sealed class StrapSegmented : StrapControlBase
     public void SetSelectedSilently(int index)
     {
         _selectedIndex = _items.Count == 0 ? -1 : Math.Clamp(index, 0, _items.Count - 1);
+        UpdateAccessibleText();
         Invalidate();
     }
 
@@ -1045,13 +1065,15 @@ public sealed class StrapSegmented : StrapControlBase
 
     protected override bool IsInputKey(Keys keyData)
     {
-        return keyData is Keys.Left or Keys.Right || base.IsInputKey(keyData);
+        return keyData is Keys.Left or Keys.Right or Keys.Home or Keys.End || base.IsInputKey(keyData);
     }
 
     protected override void OnKeyDown(KeyEventArgs e)
     {
         if (e.KeyCode == Keys.Left && _selectedIndex > 0) SelectedIndex = _selectedIndex - 1;
         else if (e.KeyCode == Keys.Right && _selectedIndex < _items.Count - 1) SelectedIndex = _selectedIndex + 1;
+        else if (e.KeyCode == Keys.Home && _items.Count > 0) SelectedIndex = 0;                // v2.6
+        else if (e.KeyCode == Keys.End && _items.Count > 0) SelectedIndex = _items.Count - 1;  // v2.6
 
         base.OnKeyDown(e);
     }
@@ -1070,7 +1092,9 @@ public sealed class StrapSegmented : StrapControlBase
         using (GraphicsPath path = StrapUi.RoundedRect(track, S(8)))
         {
             using var fill = new SolidBrush(StrapPalette.Input);
-            using var pen = new Pen(Focused && ShowFocusCues ? Color.FromArgb(160, StrapPalette.Accent) : StrapPalette.Border, 1f);
+            // v2.6: a clearer focus ring (full accent, DPI-scaled width).
+            bool focusRing = Focused && ShowFocusCues;
+            using var pen = new Pen(focusRing ? StrapPalette.Accent : StrapPalette.Border, focusRing ? Math.Max(1.5f, S(2) * 0.85f) : 1f);
             g.FillPath(fill, path);
             g.DrawPath(pen, path);
         }
@@ -1544,6 +1568,7 @@ public sealed class StrapSlider : StrapControlBase
         Cursor = Cursors.Hand;
         SetStyle(ControlStyles.Selectable, true);
         TabStop = true;
+        AccessibleRole = AccessibleRole.Slider; // v2.6
     }
 
     public event EventHandler? ValueChanged;
@@ -1679,4 +1704,26 @@ public sealed class StrapPillRow : StrapControlBase
             x += w + S(6);
         }
     }
+}
+/// <summary>
+/// v2.6: skips rebuilding a grid whose rows have not changed since the last refresh (the health
+/// pages refresh every few seconds; an unchanged grid is no longer cleared, refilled and repainted,
+/// so scrolling, selection and tooltips stay put).
+/// </summary>
+internal static class GridRefresh
+{
+    /// <summary>True when the rows differ from the last call for this grid (and remembers them).</summary>
+    public static bool Changed(DataGridView grid, IEnumerable<string> rowKeys)
+    {
+        string signature = string.Join("\u001f", rowKeys);
+        if (Signatures.TryGetValue(grid, out Holder? last) && last.Value == signature) return false;
+        Signatures.AddOrUpdate(grid, new Holder(signature));
+        return true;
+    }
+
+    /// <summary>Forget a grid's rows (after a theme change, so the next refresh rebuilds it).</summary>
+    public static void Reset(DataGridView grid) => Signatures.Remove(grid);
+
+    private sealed record Holder(string Value);
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<DataGridView, Holder> Signatures = new();
 }

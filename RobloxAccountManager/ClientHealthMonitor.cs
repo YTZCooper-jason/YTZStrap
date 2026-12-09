@@ -35,6 +35,9 @@ public sealed class ClientHealthMonitor
     public static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(3);
     public static readonly TimeSpan SlowCheckLifetime = TimeSpan.FromSeconds(60);
 
+    /// <summary>v2.6: slow-check lifetime for background (heartbeat) samples.</summary>
+    public static readonly TimeSpan BackgroundSlowCheckLifetime = TimeSpan.FromMinutes(5);
+
     private readonly object _gate = new();
     private readonly Queue<(DateTime AtUtc, int Score)> _history = new();
     private DateTime _lastHistoryUtc = DateTime.MinValue;
@@ -119,9 +122,11 @@ public sealed class ClientHealthMonitor
         AddSafely(items, () => EcoQosItem(mainPid, readable, throttlingOff, inputs.Boost));
         AddSafely(items, () => SoloBoostItem(inputs.Boost));
 
-        AddSafely(items, DnsItem);
+        // v2.6: one adapter scan per sample (was three: availability, DNS and connection each scanned).
+        NetworkInterface? adapter = ReadActiveAdapter();
+        AddSafely(items, () => DnsItem(adapter));
         AddSafely(items, () => PingItem(inputs));
-        AddSafely(items, NetworkItem);
+        AddSafely(items, () => NetworkItem(adapter));
 
         AddSafely(items, () => ProfileItem(inputs));
         AddSafely(items, () => ThemeItem(inputs));
@@ -172,12 +177,13 @@ public sealed class ClientHealthMonitor
     private void RefreshSlowChecks(ClientHealthInputs inputs)
     {
         DateTime now = DateTime.UtcNow;
+        TimeSpan lifetime = inputs.Background ? BackgroundSlowCheckLifetime : SlowCheckLifetime;
         bool win, theme, isolation;
         lock (_gate)
         {
-            win = now - _winAtUtc > SlowCheckLifetime;
-            theme = now - _themeAtUtc > SlowCheckLifetime;
-            isolation = now - _isolationAtUtc > SlowCheckLifetime;
+            win = now - _winAtUtc > lifetime;
+            theme = now - _themeAtUtc > lifetime;
+            isolation = now - _isolationAtUtc > lifetime;
         }
 
         if (win && inputs.DataFolder.Length > 0)
@@ -476,9 +482,32 @@ public sealed class ClientHealthMonitor
     }
 
     /// <summary>The resolver by provider name only: addresses are never shown.</summary>
-    private static HealthItem DnsItem()
+    /// <summary>The connected adapter with a default gateway (null when offline or unreadable).</summary>
+    private static NetworkInterface? ReadActiveAdapter()
     {
-        string? server = LatencyOptimizer.CurrentDnsServer();
+        try
+        {
+            return LatencyOptimizer.ActiveAdapter();
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static HealthItem DnsItem(NetworkInterface? adapter)
+    {
+        string? server = null;
+        try
+        {
+            server = adapter?.GetIPProperties().DnsAddresses
+                .FirstOrDefault(a => a.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork && !IPAddress.IsLoopback(a))?.ToString();
+        }
+        catch
+        {
+            // Unreadable: reported as not found.
+        }
+
         if (server == null || !IPAddress.TryParse(server, out IPAddress? address))
         {
             return new HealthItem(HealthCheckId.DnsProfile, HealthSectionId.Network, "Active DNS Profile", "Not found", HealthLevel.NotApplicable, 0,
@@ -517,19 +546,8 @@ public sealed class ClientHealthMonitor
             "Round trip to the game server.", level == HealthLevel.Good ? null : "Use a cable, close downloads, or hop to a closer server.");
     }
 
-    private static HealthItem NetworkItem()
+    private static HealthItem NetworkItem(NetworkInterface? adapter)
     {
-        bool available;
-        try
-        {
-            available = NetworkInterface.GetIsNetworkAvailable();
-        }
-        catch
-        {
-            available = false;
-        }
-
-        NetworkInterface? adapter = available ? LatencyOptimizer.ActiveAdapter() : null;
         if (adapter == null)
         {
             return new HealthItem(HealthCheckId.NetworkConnection, HealthSectionId.Network, "Network Connection", "Offline", HealthLevel.Critical, 10,
