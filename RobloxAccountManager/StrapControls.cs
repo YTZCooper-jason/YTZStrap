@@ -1,4 +1,4 @@
-// === PART 1 OF 2: START ===
+﻿// === PART 1 OF 2: START ===
 using System.ComponentModel;
 using System.Drawing.Drawing2D;
 using System.Drawing.Text;
@@ -141,6 +141,9 @@ public static class StrapFonts
     public static readonly Font BodySemibold = new("Segoe UI Semibold", 9.5f, FontStyle.Regular);
     public static readonly Font Nav = new("Segoe UI", 10f, FontStyle.Regular);
     public static readonly Font NavActive = new("Segoe UI Semibold", 10f, FontStyle.Regular);
+    public static readonly Font NavCompact = new("Segoe UI", 9.25f, FontStyle.Regular);              // v2.5: long sidebar labels
+    public static readonly Font NavActiveCompact = new("Segoe UI Semibold", 9.25f, FontStyle.Regular);
+    public static readonly Font Credit = new("Segoe UI", 8f, FontStyle.Regular);                     // v2.5: the sidebar attribution line
     public static readonly Font Small = new("Segoe UI", 8.5f, FontStyle.Regular);
     public static readonly Font Pill = new("Segoe UI Semibold", 7.75f, FontStyle.Regular);
     public static readonly Font CardTitle = new("Segoe UI Semibold", 10.5f, FontStyle.Regular);
@@ -394,8 +397,15 @@ public sealed class StrapNavButton : StrapControlBase
                 TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
         }
 
-        StrapUi.DrawText(g, Text, _active ? StrapFonts.NavActive : StrapFonts.Nav,
-            new Rectangle(S(50), 0, Width - S(56), Height), textColor);
+        // v2.5: a long label ("Windows Optimization") steps down to the compact font instead of an ellipsis.
+        var textBounds = new Rectangle(S(50), 0, Width - S(56), Height);
+        Font font = _active ? StrapFonts.NavActive : StrapFonts.Nav;
+        if (TextRenderer.MeasureText(g, Text ?? string.Empty, font, Size.Empty, TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix).Width > textBounds.Width)
+        {
+            font = _active ? StrapFonts.NavActiveCompact : StrapFonts.NavCompact;
+        }
+
+        StrapUi.DrawText(g, Text, font, textBounds, textColor);
     }
 }
 

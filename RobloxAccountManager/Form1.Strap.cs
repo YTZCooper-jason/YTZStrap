@@ -140,6 +140,12 @@ public sealed class StrapSettings
     // v2.4: Repair Wizard "Automatically Repair Safe Issues" (Auto Heal). Off until the user turns it on.
     public bool AutoHealSafeIssues { get; set; } = false;
 
+    // v2.5: Scheduled Maintenance (driven by the Auto Heal heartbeat). Off until the user picks a schedule.
+    public string MaintenanceSchedule { get; set; } = "Disabled";
+    public int MaintenanceTasks { get; set; } = (int)RobloxAccountManager.MaintenanceTasks.Default;
+    public DateTime? MaintenanceLastRunUtc { get; set; }
+    public List<MaintenanceRunRecord> MaintenanceLog { get; set; } = new();
+
     private static readonly JsonSerializerOptions Options = new() { WriteIndented = true };
 
     /// <summary>
@@ -662,6 +668,7 @@ public partial class Form1
         BuildYtzV21Pages(); // v2.1: Windows Optimization
         BuildYtzV23Pages(); // v2.3: Health Dashboard
         BuildYtzV24Pages(); // v2.4: Repair Wizard & Auto Heal
+        BuildYtzV25Pages(); // v2.5: Diagnostics & Analytics Center
 
         foreach (TabPage page in tabMain.TabPages)
         {
@@ -858,7 +865,8 @@ public partial class Form1
         mods.SoloOrder = 5;
         sessions.SoloOrder = 6;
         appearance.SoloOrder = 7;
-        var health = new StrapSection("Health Dashboard", "Live health of Windows, your Roblox clients, the network and " + AppBrand.Name, "")
+        // v2.5: renamed "Health & Diagnostics" (the sidebar has no room for another section in Multi-Alt).
+        var health = new StrapSection("Health & Diagnostics","Live health of Windows, your Roblox clients, the network and " + AppBrand.Name, "")
         {
             Modes = StrapAppModes.Both,
             SoloOrder = 3,
@@ -866,6 +874,8 @@ public partial class Form1
         };
         health.Pages.Add(("Health Dashboard", tabYtzHealth));
         health.Pages.Add(("Repair Wizard", tabYtzRepair)); // v2.4: next to the dashboard (sub-navigation)
+        health.Pages.Add(("Diagnostics", tabYtzDiagnostics)); // v2.5: Diagnostics & Analytics Center
+        health.Pages.Add(("Maintenance", tabYtzMaintenance)); // v2.5: Maintenance Suite
         _strapSections.Add(health);
     }
 
@@ -2647,6 +2657,8 @@ public partial class Form1
         dgvStrapSessions.BackgroundColor = StrapPalette.Surface;
         StyleYtzPhase6Grids();
         ReapplyYtzV24Chrome(); // v2.4: Repair Wizard
+        ReapplyYtzV25Chrome(); // v2.5: Diagnostics
+        ReapplyYtzMaintenanceChrome(); // v2.5: Maintenance
 
         pnlStrapSidebar.Invalidate(true);
         pnlStrapHeader.Invalidate(true);
@@ -3302,7 +3314,7 @@ public partial class Form1
             "•  Phase 8: Anti-AFK loop (F8), webhook alerts, server filters, tray actions, privacy.\n" +
             "•  Phase 9: skyboxes, cursor && sound slots, render tuner, Auto-Cycle, client health, pins.\n" +
             "•  Phase 10: 10 color designs, Roblox logo && UI tint, branded Roblox windows.\n" +
-            "•  v1.2–v2.4: installer, HUD, Presets, Windows tuning, Health Dashboard, Repair Wizard.",
+            "•  v1.2–v2.5: installer, HUD, Presets, Windows tuning, Health, Repair Wizard, Diagnostics.",
             16, 46, 438, muted: true, StrapFonts.Small, height: 236);
 
         // ---- Phase 4: Config Backup ----

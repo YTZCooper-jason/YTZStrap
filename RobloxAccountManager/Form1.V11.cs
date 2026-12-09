@@ -58,7 +58,7 @@ public partial class Form1
                 "Home & Launch" => "Pick an account and a game, then press Launch",
                 "Presets" => "1-click setups: low latency, potato alts, maximum graphics, AFK grind and more", // v2.0
                 "Windows Optimization" => "Tune Windows itself for lower latency and smoother frames: backed up and restorable in one click", // v2.1
-                "Health Dashboard" => "A live 0-100 health score for Windows, Roblox, the network and YTZStrap, plus safe one-click repairs", // v2.3 / v2.4
+                "Health & Diagnostics" => "A live 0-100 health score, safe one-click repairs, history, graphs and a diagnostic report", // v2.3-v2.5
                 _ => section.Subtitle
             };
         }

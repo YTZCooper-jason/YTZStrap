@@ -379,15 +379,14 @@ public sealed class WhatsNewDialog : StrapDialogBase
 {
     public static readonly IReadOnlyList<(string Title, string Text)> Highlights = new[]
     {
-        // v2.4 highlights (with the v2.1-v2.3 essentials).
-        ("Repair Wizard", "Health Dashboard > Repair Wizard lists every active issue with its severity, recommended fix and repair."),
-        ("One-Click Safe Repairs", "Fix Selected Issue or Fix All Safe Issues: timer & Solo Boost, theme sync and the isolated client."),
-        ("Auto Heal (Optional)", "Automatically Repair Safe Issues: each issue at most once a day, and Windows is never changed without you."),
-        ("Repair History", "Date, issue, action, result and notes for every repair, stored only on this PC: no telemetry, no cloud."),
-        ("Health Dashboard", "A live 0-100 health score for Windows, your Roblox clients, the network and YTZStrap, in both modes."),
-        ("Native Windows Optimizer", "Optimize and Restore run YTZStrap itself with Administrator rights: no PowerShell, safe to re-apply."),
-
-        ("Always Opens When Clicked", "Starting YTZStrap again brings the running window to the front, even from the tray.")
+        // v2.5 highlights (with the v2.4 essentials).
+        ("Maintenance Suite", "Health & Diagnostics > Maintenance: scheduled maintenance at startup, daily or weekly, or Run Now."),
+        ("Smart Recommendations", "What to do next, with the reason, severity and action, from your health and repair history."),
+        ("Health Snapshots", "Save, load and compare snapshots: score, issue and repair differences, improved or declined."),
+        ("Diagnostic Package", "One .zip with the report and health, repair, analytics and snapshot summaries, privacy-scrubbed."),
+        ("Diagnostics & Analytics Center", "Last-hour history, health and repair graphs, recent issues and repairs, repair analytics."),
+        ("Repair Wizard & Auto Heal", "Safe one-click repairs and optional Auto Heal (once per issue a day), all in a local history."),
+        ("Polish", "Full sidebar labels and credit line, tidier status lines, and consistent cards across the health pages.")
     };
 
     public WhatsNewDialog(string version)

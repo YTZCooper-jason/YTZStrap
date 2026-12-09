@@ -1,4 +1,4 @@
-// YTZStrap - Built by YTZ / Cooper_jason. Licensed under GPL-3.0 (see LICENSE).
+﻿// YTZStrap - Built by YTZ / Cooper_jason. Licensed under GPL-3.0 (see LICENSE).
 using System.Globalization;
 using System.Net;
 using System.Net.NetworkInformation;
@@ -29,11 +29,15 @@ namespace RobloxAccountManager;
 public sealed class ClientHealthMonitor
 {
     public const int HistoryCapacity = 240;
+
+    /// <summary>v2.5: at most one history point per 15 s, so the 240-point ring buffer covers the last hour.</summary>
+    public static readonly TimeSpan HistorySpacing = TimeSpan.FromSeconds(15);
     public static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(3);
     public static readonly TimeSpan SlowCheckLifetime = TimeSpan.FromSeconds(60);
 
     private readonly object _gate = new();
     private readonly Queue<(DateTime AtUtc, int Score)> _history = new();
+    private DateTime _lastHistoryUtc = DateTime.MinValue;
     private int _sampling;
 
     private List<WinTweakStatus>? _winStatus;
@@ -54,7 +58,7 @@ public sealed class ClientHealthMonitor
         get { lock (_gate) return _latest; }
     }
 
-    /// <summary>Recent scores, oldest first (for future graphs and history).</summary>
+    /// <summary>Recent scores, oldest first: one point per 15 s, the last hour (Diagnostics history and graphs).</summary>
     public IReadOnlyList<(DateTime AtUtc, int Score)> History
     {
         get { lock (_gate) return _history.ToList(); }
@@ -132,8 +136,13 @@ public sealed class ClientHealthMonitor
         lock (_gate)
         {
             _latest = snapshot;
-            _history.Enqueue((snapshot.TakenUtc, score));
-            while (_history.Count > HistoryCapacity) _history.Dequeue();
+            // v2.5: thinned to one point per HistorySpacing (Latest still updates every sample).
+            if (_history.Count == 0 || snapshot.TakenUtc - _lastHistoryUtc >= HistorySpacing - TimeSpan.FromMilliseconds(500))
+            {
+                _history.Enqueue((snapshot.TakenUtc, score));
+                _lastHistoryUtc = snapshot.TakenUtc;
+                while (_history.Count > HistoryCapacity) _history.Dequeue();
+            }
         }
 
         try

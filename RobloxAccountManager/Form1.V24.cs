@@ -1,4 +1,4 @@
-// YTZStrap - Built by YTZ / Cooper_jason. Licensed under GPL-3.0 (see LICENSE).
+﻿// YTZStrap - Built by YTZ / Cooper_jason. Licensed under GPL-3.0 (see LICENSE).
 namespace RobloxAccountManager;
 
 /// <summary>
@@ -319,33 +319,38 @@ public partial class Form1
         lblStatus.Text = note;
     }
 
-    /// <summary>Runs only when switched on and never during automated checks.</summary>
+    /// <summary>
+    /// v2.5: the one-minute health heartbeat (this timer) always samples, so the Diagnostics
+    /// history covers the last hour; it repairs only when Auto Heal is on. Idle during a layout audit.
+    /// </summary>
     private void UpdateYtzAutoHealTimer()
     {
         if (_ytzAutoHealTimer == null) return;
-        bool run = _strapSettings.AutoHealSafeIssues && !LiveClientGuard.BackgroundTuneDisabled && StartupOptions.LayoutAuditFolder == null;
-        _ytzAutoHealTimer.Enabled = run;
+        _ytzAutoHealTimer.Enabled = StartupOptions.LayoutAuditFolder == null;
     }
 
     /// <summary>
-    /// One Auto Heal pass: the Safe issues not repaired automatically in the last 24 hours, each
+    /// One heartbeat / Auto Heal pass: the Safe issues not repaired automatically in the last 24 hours, each
     /// repaired once (the cool-down stops repair loops, also when a repair fails). Never throws.
     /// </summary>
     private async Task RunYtzAutoHealAsync()
     {
         try
         {
-            if (IsDisposed || _ytzRepairBusy || !_strapSettings.AutoHealSafeIssues || LiveClientGuard.BackgroundTuneDisabled) return;
+            if (IsDisposed || _ytzRepairBusy) return;
 
-            ClientHealthSnapshot? snapshot = await _ytzHealthMonitor.SampleAsync(YtzHealthInputs());
-            if (snapshot == null || IsDisposed) return;
+            // v2.5 heartbeat: a read-only sample for the health history (skipped while a health page polls anyway).
+            bool pagePolls = tabMain.SelectedTab == tabYtzHealth || tabMain.SelectedTab == tabYtzRepair ||
+                             tabMain.SelectedTab == tabYtzDiagnostics || tabMain.SelectedTab == tabYtzMaintenance;
+            ClientHealthSnapshot? snapshot = pagePolls ? _ytzHealthMonitor.Latest : await _ytzHealthMonitor.SampleAsync(YtzHealthInputs());
+            if (snapshot == null || snapshot.TakenUtc == DateTime.MinValue || IsDisposed) return;
 
-            List<RepairCandidate> due = RepairCatalog.Plan(snapshot)
-                .Where(c => c.Repair.Safety == RepairSafety.Safe && c.Repair.AutoHealAllowed)
-                .Where(c => c.Repair.Action != RepairActionId.ReapplyTimerConfiguration || _strapSettings.SoloGameBoost)
-                .Where(c => !YtzRepairHistory.AttemptedAutomaticallyWithin(c.Issue.Id, YtzAutoHealCooldown))
-                .ToList();
+            // v2.5: scheduled maintenance rides on the same tick (one run per due time; it has its own safe repairs).
+            if (await RunYtzScheduledMaintenanceIfDueAsync()) return;
 
+            if (!_strapSettings.AutoHealSafeIssues || LiveClientGuard.BackgroundTuneDisabled) return;
+
+            List<RepairCandidate> due = YtzAutoHealCandidates(snapshot);
             if (due.Count > 0) await RunYtzRepairsAsync(due, automatic: true);
         }
         catch
@@ -353,4 +358,15 @@ public partial class Form1
             // The next pass tries again.
         }
     }
+
+    /// <summary>
+    /// The safe issues Auto Heal may repair now: Safe and allowed automatically, Solo Game Boost not
+    /// switched back on, and not repaired automatically in the last 24 hours. v2.5: also used by
+    /// scheduled maintenance, so both share the same limits.
+    /// </summary>
+    private List<RepairCandidate> YtzAutoHealCandidates(ClientHealthSnapshot snapshot) => RepairCatalog.Plan(snapshot)
+        .Where(c => c.Repair.Safety == RepairSafety.Safe && c.Repair.AutoHealAllowed)
+        .Where(c => c.Repair.Action != RepairActionId.ReapplyTimerConfiguration || _strapSettings.SoloGameBoost)
+        .Where(c => !YtzRepairHistory.AttemptedAutomaticallyWithin(c.Issue.Id, YtzAutoHealCooldown))
+        .ToList();
 }
