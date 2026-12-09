@@ -565,10 +565,40 @@ public partial class Form1
         StrapCard? current = tabStrapSessions?.Controls.OfType<StrapCard>().FirstOrDefault(c => c.Title.Contains("Current Session", StringComparison.Ordinal));
         if (current == null) return;
 
-        chkYtzHud = AddStrapCheck(current, "In-game HUD overlay (F9)", 16, 248, 260);
-        cmbYtzHudCorner = AddStrapCombo(current, 300, 246, 154, HudOverlayForm.Corners);
+        // v2.0: one row: the switch, corner, opacity (50-100%) and scale (Standard / Compact).
+        chkYtzHud = AddStrapCheck(current, "In-game HUD (F9)", 16, 248, 150);
+        cmbYtzHudCorner = AddStrapCombo(current, 172, 246, 110, HudOverlayForm.Corners);
         cmbYtzHudCorner.SelectedItem = HudOverlayForm.Corners.Contains(_strapSettings.HudCorner) ? _strapSettings.HudCorner : "Top Right";
         chkYtzHud.Checked = _strapSettings.HudEnabled;
+
+        string[] opacities = HudOverlayForm.OpacityChoices.Select(p => p + "%").ToArray();
+        cmbYtzHudOpacity = AddStrapCombo(current, 290, 246, 70, opacities);
+        int opacity = HudOverlayForm.OpacityChoices.OrderBy(p => Math.Abs(p - _strapSettings.HudOpacity)).First();
+        cmbYtzHudOpacity.SelectedItem = opacity + "%";
+        cmbYtzHudScale = AddStrapCombo(current, 368, 246, 86, HudOverlayForm.Scales);
+        cmbYtzHudScale.SelectedItem = HudOverlayForm.Scales.Contains(_strapSettings.HudScale) ? _strapSettings.HudScale : "Standard";
+
+        cmbYtzHudOpacity.SelectedIndexChanged += (_, _) =>
+        {
+            if (_strapLoadingUi || cmbYtzHudOpacity.SelectedIndex < 0) return;
+            _strapSettings.HudOpacity = HudOverlayForm.OpacityChoices[cmbYtzHudOpacity.SelectedIndex];
+            SaveStrapSettings();
+            _ytzHud?.SetOpacityPercent(_strapSettings.HudOpacity);
+        };
+        cmbYtzHudScale.SelectedIndexChanged += (_, _) =>
+        {
+            if (_strapLoadingUi || cmbYtzHudScale.SelectedItem is not string scale) return;
+            _strapSettings.HudScale = scale;
+            SaveStrapSettings();
+            if (_ytzHud != null)
+            {
+                _ytzHud.HudScale = scale;
+                _ytzHud.RefreshNow();
+            }
+        };
+        _strapTips?.SetToolTip(cmbYtzHudCorner, "The screen corner the HUD sits in.");
+        _strapTips?.SetToolTip(cmbYtzHudOpacity, "HUD opacity (50% to 100%).");
+        _strapTips?.SetToolTip(cmbYtzHudScale, "Standard: Ping, Region, Server age, Boost, Session and Account. Compact: Ping, Region and Boost.");
 
         chkYtzHud.CheckedChanged += (_, _) =>
         {
@@ -588,8 +618,9 @@ public partial class Form1
         };
 
         _strapTips?.SetToolTip(chkYtzHud,
-            "A small always-on-top panel with Ping, Datacenter Region, Session Uptime and the account. Click-through: it never takes a click or focus from Roblox. " +
-            "F9 shows or hides it from anywhere. Ping is the server's average player ping from Roblox's server list (Roblox game servers do not answer outside pings, and the client does not log its own).");
+            "A small always-on-top panel with your live Ping, Datacenter Region, Server age, Solo Game Boost status, Session timer and the account. " +
+            "Click-through: it never takes a click or focus from Roblox. F9 shows or hides it from anywhere. " +
+            "Ping is your real round trip to the game server (a TCP handshake every 5 s); when the server filters that, Roblox's server-list average is shown.");
     }
 
     private void RegisterYtzHudHotkey()
@@ -613,11 +644,16 @@ public partial class Form1
     {
         if (on)
         {
-            _ytzHud ??= new HudOverlayForm(BuildYtzHudSnapshot)
+            if (_ytzHud == null)
             {
-                Corner = _strapSettings.HudCorner,
-                TargetWindow = YtzHudTargetWindow
-            };
+                _ytzHud = new HudOverlayForm(BuildYtzHudSnapshot)
+                {
+                    Corner = _strapSettings.HudCorner,
+                    TargetWindow = YtzHudTargetWindow,
+                    HudScale = _strapSettings.HudScale
+                };
+                _ytzHud.SetOpacityPercent(_strapSettings.HudOpacity); // v2.0
+            }
             if (!_ytzHud.Visible) _ytzHud.Show();
             _ytzHud.RefreshNow();
         }
@@ -682,13 +718,20 @@ public partial class Form1
             (ping, color) = known;
         }
 
+        // v2.0: the live TCP round trip wins over Roblox's server-list average.
+        if (YtzLivePing(session) is (string live, Color liveColor)) (ping, color) = (live, liveColor);
+
         if (DateTime.UtcNow >= _ytzHudPingNextUtc && !_ytzHudPingBusy && !string.IsNullOrEmpty(session.JobId) && !RobloxLauncher.IsGlobalCooldownActive)
         {
             _ = RefreshYtzHudPingAsync(session.PlaceId, session.JobId);
         }
 
         string region = string.IsNullOrWhiteSpace(session.ServerRegion) ? "Locating…" : session.ServerRegion;
-        return new HudSnapshot(true, YtzName(session.Alias ?? "Default client"), region, uptime, ping, color, session.CurrentGameName);
+        SoloBoostStatus boost = _ytzBoost?.Status ?? SoloBoostStatus.Off;
+        string boostText = boost.Active ? "BOOST ON" : boost.Enabled ? "Ready" : "Off";
+        string age = YtzServerAge(session)?.Describe() ?? string.Empty;
+        return new HudSnapshot(true, YtzName(session.Alias ?? "Default client"), region, uptime, ping, color, session.CurrentGameName,
+            boostText, boost.Active, age);
     }
 
     /// <summary>Looks the current server up in Roblox's server list (at most every 90 s, 2 pages).</summary>

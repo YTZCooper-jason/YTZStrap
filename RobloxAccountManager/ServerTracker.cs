@@ -21,6 +21,10 @@ public sealed class ServerSession
     public long UniverseId { get; set; }
     public string JobId { get; init; } = string.Empty;
     public string ServerIp { get; init; } = string.Empty;
+
+    /// <summary>v2.0: the UDMUX port from the log (0 = not logged).</summary>
+    public int ServerPort { get; init; }
+
     public bool InGame { get; init; }
     public DateTime ConnectedAt { get; init; }
 
@@ -114,6 +118,7 @@ public sealed class ServerTracker : IDisposable
                     PlaceId = log.PlaceId,
                     JobId = log.JobId,
                     ServerIp = log.ServerIp,
+                    ServerPort = log.UdmuxPort,
                     InGame = log.InGame,
                     ConnectedAt = DateTime.SpecifyKind(log.ConnectedAtUtc, DateTimeKind.Utc).ToLocalTime()
                 };

@@ -140,7 +140,8 @@ public partial class Form1
                 splash.Close();
             }
 
-            using (var hud = new HudOverlayForm(() => new HudSnapshot(true, "YTZ_Main", "Sydney, AU", new TimeSpan(1, 23, 45), "38 ms (server avg)", StrapPalette.Emerald, "Demo")))
+            using (var hud = new HudOverlayForm(() => new HudSnapshot(true, "YTZ_Main", "Sydney, AU", new TimeSpan(1, 23, 45), "18 ms (Sydney, AU)", StrapPalette.Emerald, "Demo",
+                       "BOOST ON", true, "≥ 42 min old · Older server")))
             {
                 hud.Show();
                 await Task.Delay(300);

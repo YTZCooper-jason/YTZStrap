@@ -128,6 +128,7 @@ public static class ServerBrowser
             }
         }
 
+        ServerAgeTracker.Observe(servers); // v2.0: first-seen times for the server age estimate
         return servers;
     }
 

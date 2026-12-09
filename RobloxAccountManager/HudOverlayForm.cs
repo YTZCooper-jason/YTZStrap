@@ -5,7 +5,8 @@ using System.Runtime.InteropServices;
 namespace RobloxAccountManager;
 
 /// <summary>v1.4: one HUD refresh (the Form1 side fills it from the live session tracker).</summary>
-public sealed record HudSnapshot(bool InGame, string Account, string Region, TimeSpan Uptime, string Ping, Color PingColor, string Game);
+public sealed record HudSnapshot(bool InGame, string Account, string Region, TimeSpan Uptime, string Ping, Color PingColor, string Game,
+    string Boost = "", bool BoostOn = false, string ServerAge = "");
 
 /// <summary>
 /// v1.4: Live In-Game Session HUD Overlay. A small Obsidian &amp; Gold panel pinned to a corner of
@@ -19,6 +20,12 @@ public sealed record HudSnapshot(bool InGame, string Account, string Region, Tim
 public sealed class HudOverlayForm : Form
 {
     public static readonly string[] Corners = { "Top Left", "Top Right", "Bottom Left", "Bottom Right" };
+
+    /// <summary>v2.0: HUD scale choices. Compact shows Ping, Region and Boost only.</summary>
+    public static readonly string[] Scales = { "Standard", "Compact" };
+
+    /// <summary>v2.0: HUD opacity choices (percent).</summary>
+    public static readonly int[] OpacityChoices = { 100, 90, 80, 70, 60, 50 };
 
     private const int WS_EX_TRANSPARENT = 0x20;
     private const int WS_EX_LAYERED = 0x80000;
@@ -54,6 +61,24 @@ public sealed class HudOverlayForm : Form
     /// <summary>"Top Left", "Top Right", "Bottom Left" or "Bottom Right".</summary>
     [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
     public string Corner { get; set; } = "Top Right";
+
+    /// <summary>v2.0: "Standard" or "Compact".</summary>
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    public string HudScale
+    {
+        get => _scale;
+        set
+        {
+            _scale = value == "Compact" ? "Compact" : "Standard";
+            _painted = null;
+        }
+    }
+
+    private string _scale = "Standard";
+    private bool IsCompact => _scale == "Compact";
+
+    /// <summary>v2.0: 50-100 (percent).</summary>
+    public void SetOpacityPercent(int percent) => Opacity = Math.Clamp(percent, 50, 100) / 100.0;
 
     /// <summary>The Roblox window to pin to (its screen); IntPtr.Zero = the primary screen.</summary>
     [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
@@ -121,7 +146,10 @@ public sealed class HudOverlayForm : Form
     private void Place()
     {
         float s = Scale96;
-        var size = new Size((int)(236 * s), (int)(_data.InGame ? 112 * s : 58 * s));
+        // v2.0: Standard = Ping, Region, Server age, Boost, Session, Account; Compact = Ping, Region, Boost.
+        int rows = !_data.InGame ? 0 : IsCompact ? 3 : 6;
+        int width = IsCompact ? 200 : 262;
+        var size = new Size((int)(width * s), (int)(_data.InGame ? (40 + rows * 19) * s : 58 * s));
 
         Screen screen = Screen.PrimaryScreen ?? Screen.AllScreens[0];
         try
@@ -181,10 +209,21 @@ public sealed class HudOverlayForm : Form
         }
 
         int top = (int)(32 * s), row = (int)(19 * s), labelW = (int)(64 * s);
+        string boost = _data.Boost.Length == 0 ? "--" : _data.Boost;
+        Color boostColor = _data.BoostOn ? StrapPalette.Emerald : StrapPalette.Muted;
+
         Row(g, "Ping", _data.Ping, _data.PingColor, top, labelW, w, s);
         Row(g, "Region", _data.Region, StrapPalette.Text, top + row, labelW, w, s);
-        Row(g, "Uptime", Format(_data.Uptime), StrapPalette.Text, top + row * 2, labelW, w, s);
-        Row(g, "Account", _data.Account, StrapPalette.Blend(accent, Color.White, 0.25f), top + row * 3, labelW, w, s);
+        if (IsCompact)
+        {
+            Row(g, "Boost", boost, boostColor, top + row * 2, labelW, w, s);
+            return;
+        }
+
+        Row(g, "Server", _data.ServerAge.Length == 0 ? "--" : _data.ServerAge, StrapPalette.Text, top + row * 2, labelW, w, s);
+        Row(g, "Boost", boost, boostColor, top + row * 3, labelW, w, s);
+        Row(g, "Session", Format(_data.Uptime), StrapPalette.Text, top + row * 4, labelW, w, s);
+        Row(g, "Account", _data.Account, StrapPalette.Blend(accent, Color.White, 0.25f), top + row * 5, labelW, w, s);
     }
 
     private static void Row(Graphics g, string label, string value, Color color, int y, int labelW, int w, float s)

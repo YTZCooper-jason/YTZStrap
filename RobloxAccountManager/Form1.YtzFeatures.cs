@@ -569,6 +569,7 @@ public partial class Form1
 
         // Phase 8: rich Discord webhook alert.
         YtzHookGroupDone(description, launched, batch.Count, failed, skipped, alreadyRunning, stopReason, failures);
+        if (launched > 0 && stopReason == null) _ = AutoTileYtzAfterGroupLaunchAsync(); // v2.0: Potato Mode for All Alts
 
         if (failed > 0)
         {

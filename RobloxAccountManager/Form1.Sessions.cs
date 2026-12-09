@@ -352,11 +352,13 @@ public partial class Form1
             pillStrapSession.SetState(session.InGame ? "IN GAME" : "CONNECTING", session.InGame ? StrapPalette.Emerald : StrapPalette.Amber);
             lblStrapSesAccount.Text = YtzSessionName(session) + (session.IsMain ? "  (Main)" : string.Empty);
             lblStrapSesGame.Text = session.CurrentGameName + "  (" + session.PlaceId + ")";
-            lblStrapSesRegion.Text = session.ServerRegion + (session.RegionGroup.Length > 0 ? "  ·  " + session.RegionGroup : string.Empty);
+            lblStrapSesRegion.Text = session.ServerRegion + (session.RegionGroup.Length > 0 ? "  ·  " + session.RegionGroup : string.Empty) +
+                                     YtzLivePingSuffix(session); // v2.0
             lblStrapSesIp.Text = YtzSecret(session.ServerIp);
             lblStrapSesJob.Text = YtzSecret(session.JobId);
             lblStrapSesConnected.Text = session.ConnectedAt.ToString("HH:mm:ss") + "  (" +
-                                        ProcessHelper.FormatUptime(DateTime.Now - session.ConnectedAt) + ")";
+                                        ProcessHelper.FormatUptime(DateTime.Now - session.ConnectedAt) + ")" +
+                                        YtzServerAgeSuffix(session); // v2.0
             _strapTips?.SetToolTip(lblStrapSesJob, YtzSecret(session.JobId));
         }
 

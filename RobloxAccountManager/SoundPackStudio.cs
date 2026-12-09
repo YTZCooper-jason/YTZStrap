@@ -16,7 +16,14 @@ public static class SoundPackStudio
     public const string Retro = "Retro 8-bit";
     public const string GoldChime = "Gold Chime";
 
-    public static readonly IReadOnlyList<string> Presets = new[] { Soft, Retro, GoldChime, Silent };
+    /// <summary>
+    /// v2.0: Competitive Clarity. Damage / hit cues are short, bright and start on the first sample
+    /// (zero attack, no reverb tail) so they cut through game audio; movement sounds (footsteps,
+    /// swim, splash, falling) are quiet, short and low-passed so they never mask the cues that matter.
+    /// </summary>
+    public const string CompetitiveClarity = "Competitive Clarity";
+
+    public static readonly IReadOnlyList<string> Presets = new[] { CompetitiveClarity, Soft, Retro, GoldChime, Silent };
 
     public const int SampleRate = 44100;
 
@@ -41,6 +48,7 @@ public static class SoundPackStudio
         };
 
         if (preset == Silent) return new float[(int)(SampleRate * 0.05)];
+        if (preset == CompetitiveClarity) return RenderClarity(slotId);
 
         int count = (int)(SampleRate * shape.seconds);
         var samples = new float[count];
@@ -75,6 +83,51 @@ public static class SoundPackStudio
             if (preset == Retro) mix = Math.Round(mix * 8) / 8; // 4-bit-ish steps
 
             samples[i] = (float)Math.Clamp(mix * envelope * volume, -1.0, 1.0);
+        }
+
+        return samples;
+    }
+
+    /// <summary>
+    /// v2.0 Competitive Clarity: (seconds, pitch, volume, noise, decay) per slot. Cues (ouch, land,
+    /// UI click, jump) are crisp tones with a 0.3 ms attack and a fast exponential decay; movement
+    /// (footsteps, swim, splash, falling) is a soft, low-passed tick well below the cue level.
+    /// </summary>
+    private static float[] RenderClarity(string slotId)
+    {
+        (double seconds, double freq, double volume, double noise, double decay) shape = slotId switch
+        {
+            "ouch" => (0.12, 1250, 0.62, 0.10, 26),     // the damage cue: bright, short, loudest
+            "land" => (0.07, 420, 0.30, 0.25, 48),
+            "jump" => (0.06, 900, 0.24, 0.05, 55),
+            "uiclick" => (0.025, 2600, 0.34, 0.0, 140),
+            "footsteps" => (0.045, 180, 0.10, 0.60, 75), // minimal movement audio
+            "swim" => (0.10, 220, 0.08, 0.70, 30),
+            "splash" => (0.14, 300, 0.10, 0.85, 24),
+            "falling" => (0.20, 520, 0.08, 0.30, 14),
+            _ => (0.08, 800, 0.25, 0.10, 40)
+        };
+
+        int count = (int)(SampleRate * shape.seconds);
+        var samples = new float[count];
+        var random = new Random(slotId.Aggregate(23, (h, ch) => unchecked(h * 31 + ch)));
+        double phase = 0, lowpass = 0;
+        const double attack = 0.0003;
+
+        for (int i = 0; i < count; i++)
+        {
+            double t = (double)i / SampleRate;
+            phase += 2 * Math.PI * shape.freq / SampleRate;
+
+            // A clean fundamental plus one octave for presence (no inharmonic ring).
+            double tone = Math.Sin(phase) * 0.8 + Math.Sin(phase * 2) * 0.2;
+            lowpass += (random.NextDouble() * 2 - 1 - lowpass) * 0.12;
+            double mix = tone * (1 - shape.noise) + lowpass * 2.0 * shape.noise;
+
+            double envelope = Math.Min(1, t / attack) * Math.Exp(-t * shape.decay);
+            // The last 2 ms fade to silence so no clip ends on a click.
+            double tail = Math.Min(1, (count - i) / (SampleRate * 0.002));
+            samples[i] = (float)Math.Clamp(mix * envelope * tail * shape.volume, -1.0, 1.0);
         }
 
         return samples;

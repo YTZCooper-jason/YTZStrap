@@ -1,4 +1,4 @@
-﻿// === LogAnalyzer.cs | PART 1 OF 3: START ===
+// === LogAnalyzer.cs | PART 1 OF 3: START ===
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -1326,7 +1326,7 @@ public static class LogAnalyzer
 
     // "[FLog::Network] UDMUX Address = 128.116.x.x, Port = 1234 | RCC Server Address = 10.x.x.x, Port = 5678"
     private static readonly Regex SessionUdmuxRegex = new(
-        @"UDMUX Address = (?<udmux>\d{1,3}(?:\.\d{1,3}){3}),\s*Port = \d+\s*\|\s*RCC Server Address = (?<rcc>\d{1,3}(?:\.\d{1,3}){3})",
+        @"UDMUX Address = (?<udmux>\d{1,3}(?:\.\d{1,3}){3}),\s*Port = (?<port>\d{1,5})\s*\|\s*RCC Server Address = (?<rcc>\d{1,3}(?:\.\d{1,3}){3})",
         RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
     // "[FLog::Network] serverId: 10.x.x.x|1234" (the client is in the server).
@@ -1506,6 +1506,7 @@ public static class LogAnalyzer
             {
                 s.UdmuxIp = udmux.Groups["udmux"].Value;
                 s.ServerIp = s.UdmuxIp;
+                s.UdmuxPort = int.TryParse(udmux.Groups["port"].Value, NumberStyles.None, CultureInfo.InvariantCulture, out int port) ? port : 0; // v2.0: live ping
                 s.RccIp = udmux.Groups["rcc"].Value;
                 continue;
             }
@@ -1536,6 +1537,10 @@ public sealed class LogServerSession
     public string ServerIp { get; set; } = string.Empty;
 
     public string UdmuxIp { get; set; } = string.Empty;
+
+    /// <summary>v2.0: the UDMUX port (0 when not logged), for the live TCP ping.</summary>
+    public int UdmuxPort { get; set; }
+
     public string RccIp { get; set; } = string.Empty;
     public DateTime JoiningAtUtc { get; set; }
     public DateTime ConnectedAtUtc { get; set; }

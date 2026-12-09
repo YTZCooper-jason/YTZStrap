@@ -379,13 +379,14 @@ public sealed class WhatsNewDialog : StrapDialogBase
 {
     public static readonly IReadOnlyList<(string Title, string Text)> Highlights = new[]
     {
-        ("Custom In-Game Fonts", "Swap Roblox's UI fonts for Segoe UI, Consolas, Calibri, Arial Rounded or your own .ttf, with a live preview and 1-click Restore Vanilla Fonts."),
-        ("Shift-Lock Crosshair Designer", "Dot, Classic Cross, Open Cross, Circle Ring or Gold Diamond reticles in your theme color, with size and thickness sliders."),
-        ("Real Ogg Vorbis Sound Packs", "Sound Pack Studio presets are now genuine Ogg Vorbis audio, and every slot accepts your own .ogg."),
-        ("1-Click Squad Routines", "Launch a group, tile the windows, mute the alts and start Anti-AFK in one click from Home, the Launcher or the tray."),
-        ("Smart Server Sniper Filters", "Player-count range, preferred region, skip servers visited in the last 24 hours, and Clear Hop History."),
-        ("Account Status Pills", "Cookie health, account age, Premium and last played experience at a glance."),
-        (".ytzpack Theme & Mod Bundles", "Export your theme, skybox, loading screen, crosshair, font and safe flag pack as one file to share; no accounts or cookies inside.")
+        // v2.0 highlights.
+        ("Presets Tab", "1-click Competitive Pro, Potato Mode for All Alts, Maximum Graphics, AFK Grind, Clean Vanilla and Laptop Saver setups."),
+        ("Solo Game Boost", "High priority, no Windows power throttling and a 1 ms timer for your Solo game, plus one memory trim after loading."),
+        ("Live Server Ping", "Your real round trip to the game server, measured every 5 s, with the server's region and an age estimate."),
+        ("Upgraded F9 HUD", "Live ping, region, server age, boost status and session timer, with opacity and Compact / Standard scale."),
+        ("Reconnect Server", "Rejoin the exact server of your current or last session in one click from Solo Home."),
+        ("DNS & Network Check", "Benchmark Cloudflare, Google and Quad9 against your DNS, and a read-only check of Windows network throttling."),
+        ("Competitive Clarity Sounds", "Crisp, instant hit and damage cues with quiet movement audio, in Sound Pack Studio.")
     };
 
     public WhatsNewDialog(string version)

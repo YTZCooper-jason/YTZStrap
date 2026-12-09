@@ -108,7 +108,9 @@ public partial class Form1
         {
             if (string.Equals(_strapSettings.AppMode, AppModeSolo, StringComparison.OrdinalIgnoreCase)) mode = AppModeSolo;
             else if (string.Equals(_strapSettings.AppMode, AppModeMultiAlt, StringComparison.OrdinalIgnoreCase)) mode = AppModeMultiAlt;
-            else mode = _accounts.Count <= 1 ? AppModeSolo : AppModeMultiAlt;
+            // v2.0: Solo Strap is the default on a fresh install; a saved mode (above) always wins,
+            // so existing Multi-Alt users keep theirs.
+            else mode = AppModeSolo;
         }
 
         if (_strapSettings.AppMode != mode)
@@ -320,7 +322,9 @@ public partial class Form1
             "What the next launch applies",
             new Rectangle(S(498), S(426), S(470), S(236)));
 
-        string[] profileKeys = { "FastFlags", "FPS cap", "Mods", "Mode" };
+        // v2.0: the last row is the Solo Game Boost switch and its live status (the app mode is
+        // already shown by the sidebar switcher).
+        string[] profileKeys = { "FastFlags", "FPS cap", "Mods", "Game Boost" };
         for (int i = 0; i < profileKeys.Length; i++)
         {
             AddStrapLabel(profile, profileKeys[i], 16, 62 + i * 26, 96, muted: true);
@@ -329,7 +333,8 @@ public partial class Form1
         lblStrapSoloFlags = AddStrapLabel(profile, "--", 116, 62, 338);
         lblStrapSoloFps = AddStrapLabel(profile, "--", 116, 88, 338);
         lblStrapSoloMods = AddStrapLabel(profile, "--", 116, 114, 338);
-        lblStrapSoloLock = AddStrapLabel(profile, "--", 116, 140, 338);
+        chkYtzSoloBoost = AddStrapCheck(profile, "On", 116, 140, 64);
+        lblStrapSoloLock = AddStrapLabel(profile, "--", 186, 140, 268);
         foreach (Label l in new[] { lblStrapSoloFlags, lblStrapSoloFps, lblStrapSoloMods, lblStrapSoloLock })
         {
             l.Tag = "dynamic";
@@ -720,9 +725,11 @@ public partial class Form1
             lblStrapSoloRegion.Text = IsStrapRegionKnown(session.ServerRegion)
                 ? session.ServerRegion + (session.RegionGroup.Length > 0 ? "  ·  " + session.RegionGroup : string.Empty)
                 : session.ServerRegion;
+            lblStrapSoloRegion.Text += YtzLivePingSuffix(session); // v2.0: live ping
             lblStrapSoloServer.Text = session.ServerIp.Length > 0 ? YtzSecret(session.ServerIp) : "--";
             lblStrapSoloConnected.Text = session.ConnectedAt.ToString("HH:mm:ss") + "  (" +
-                                         ProcessHelper.FormatUptime(DateTime.Now - session.ConnectedAt) + ")";
+                                         ProcessHelper.FormatUptime(DateTime.Now - session.ConnectedAt) + ")" +
+                                         YtzServerAgeSuffix(session); // v2.0: server age
         }
 
         // ---- Profile ----
@@ -763,8 +770,6 @@ public partial class Form1
         }
 
         lblStrapSoloMods.Text = _strapSoloModsText;
-        lblStrapSoloLock.Text = IsStrapSoloMode
-            ? "Solo Strap  ·  locked to Single-Account Main"
-            : "Multi-Alt Manager";
+        RefreshYtzSoloBoostRow(); // v2.0
     }
 }

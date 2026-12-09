@@ -56,6 +56,7 @@ public partial class Form1
                 "Mods, Sky & Audio" => "Your own Roblox files, skyboxes, sounds, loading screen and safe restores", // v1.4
                 "Sessions & Discord" => "Where you are playing, Discord status and alerts",
                 "Home & Launch" => "Pick an account and a game, then press Launch",
+                "Presets" => "1-click setups: low latency, potato alts, maximum graphics, AFK grind and more", // v2.0
                 _ => section.Subtitle
             };
         }
@@ -374,6 +375,8 @@ public partial class Form1
                 item.Click += (_, _) => ApplyYtzPreset(preset);
                 menu.Items.Add(item);
             }
+
+            AddYtzV20PresetMenuItems(menu); // v2.0: Competitive Pro & co., and the Presets page
 
             ThemeManager.ApplyMenuTheme(menu, true);
             menu.Closed += (_, _) => BeginInvoke(new Action(menu.Dispose));

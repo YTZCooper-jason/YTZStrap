@@ -130,6 +130,13 @@ public sealed class StrapSettings
     public DateTime HopHistoryClearedUtc { get; set; } = DateTime.MinValue;
     public string LastSeenVersion { get; set; } = string.Empty;
 
+    // v2.0: Solo Game Boost, the HUD's opacity / scale, the Presets tab, auto-tiling after a group launch.
+    public bool SoloGameBoost { get; set; } = true;
+    public int HudOpacity { get; set; } = 90;
+    public string HudScale { get; set; } = "Standard";
+    public string ActivePreset { get; set; } = string.Empty;
+    public bool AutoTileAfterGroupLaunch { get; set; } = false;
+
     private static readonly JsonSerializerOptions Options = new() { WriteIndented = true };
 
     /// <summary>
@@ -644,6 +651,9 @@ public partial class Form1
         // v1.6: Fonts & Crosshair, Squad Routines, sniper filters, packs (after the Quick-Join bar).
         BuildYtzV16Pages();
 
+        // v2.0: Presets and Low Latency & Network pages, Reconnect Server, the current-preset pill.
+        BuildYtzV20Pages();
+
         foreach (TabPage page in tabMain.TabPages)
         {
             StrapUi.EnableDoubleBuffering(page);
@@ -802,6 +812,21 @@ public partial class Form1
         };
         home.Pages.Add(("Home & Launch", tabStrapSoloHome));
         _strapSections.Add(home);
+
+        // v2.0 (appended: index 10): 1-click Presets and the Low Latency tools, in both modes.
+        // In Solo Strap it sits right under Home (the other Solo sections move down one).
+        engine.SoloOrder = 2;
+        mods.SoloOrder = 3;
+        sessions.SoloOrder = 4;
+        appearance.SoloOrder = 5;
+        var presets = new StrapSection("Presets", "1-click setups for performance, graphics, farming and safety", "")
+        {
+            Modes = StrapAppModes.Both,
+            SoloOrder = 1
+        };
+        presets.Pages.Add(("Presets", tabYtzPresets));
+        presets.Pages.Add(("Low Latency & Network", tabYtzLatency));
+        _strapSections.Add(presets);
     }
 
     // Smallest default client area (96 DPI); grows when a page needs more.
@@ -3235,7 +3260,7 @@ public partial class Form1
             "•  Phase 8: Anti-AFK loop (F8), webhook alerts, server filters, tray actions, privacy.\n" +
             "•  Phase 9: skyboxes, cursor && sound slots, render tuner, Auto-Cycle, client health, pins.\n" +
             "•  Phase 10: 10 color designs, Roblox logo && UI tint, branded Roblox windows.\n" +
-            "•  v1.2–v1.9: installer, HUD, safe updates, isolated client, game profiles.",
+            "•  v1.2–v2.0: installer, HUD, isolated client, Presets, low latency.",
             16, 46, 438, muted: true, StrapFonts.Small, height: 236);
 
         // ---- Phase 4: Config Backup ----

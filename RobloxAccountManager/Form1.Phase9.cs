@@ -445,6 +445,7 @@ public partial class Form1
         RefreshYtzPinnedRow(force: true);
         RefreshYtzSlots();
         BuildYtzTrayPinned();
+        StartYtzV20(dataFolder); // v2.0: Solo Game Boost, live ping, server age.
     }
 
     private void ReloadYtzPhase9AfterImport()

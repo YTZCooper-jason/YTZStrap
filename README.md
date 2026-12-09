@@ -37,12 +37,20 @@
 - **Smooth cursor (v1.9):** timer work (tuner, eco pass, auto-mute, window queries) runs off the UI thread, window queries time out after 100 ms on a busy game window, no affinity change, trim or audio sweep runs right after you switch windows, and every cursor texture keeps Roblox's exact size (64x64 / 32x32) as a 32-bit RGBA PNG.
 - **Join Friend / Player (v1.9):** type `@username` (or a UserId / profile link) into Quick-Join, or use Accounts ▾ > Join Friend / Player…. YTZStrap finds the player with Roblox's Users and Presence APIs and joins their server.
 - **Per-Game Profiles (v1.9):** bind a Flag Pack, Skybox and Color Theme to a PlaceId (Render & Profiles > Game Profiles…, saved in `StrapData\game_profiles.json`). They switch on automatically when that game launches.
+- **Presets tab (v2.0):** 1-click cards in both modes: Pure Performance & Low Latency (Competitive Pro), Potato Mode for All Alts, Maximum Graphics & Visuals, AFK Grind & Auto-Recovery, Clean Vanilla Safe Mode and Laptop & Battery Saver. A "Current Preset" pill shows on the Presets page and Solo Home.
+- **Solo Game Boost (v2.0, on by default):** your Solo / Main game gets High priority, no Windows power throttling (EcoQoS) and a 1 ms Windows timer while it runs, plus one gentle memory trim 25 s after launch (never mid-game). Alts are never boosted.
+- **Live server ping & server age (v2.0):** a TCP handshake to the game server every 5 s shows your real ping (e.g. `18 ms (Sydney, AU)`), falling back to Roblox's server-list average when the server filters it. The server age is a lower bound from when YTZStrap first saw that server.
+- **Low Latency & Network page (v2.0):** a DNS benchmark (your DNS vs Cloudflare, Google and Quad9) and a read-only check of Wi-Fi vs cable, NetworkThrottlingIndex and Nagle, with instructions. Nothing is changed for you.
+- **Upgraded F9 HUD (v2.0):** live ping, region, server age, boost status and session timer, with 50-100% opacity and a Compact / Standard scale.
+- **Reconnect Server (v2.0):** rejoins the exact PlaceId + JobId of your current or last session from Solo Home.
+- **Competitive Clarity sounds (v2.0):** crisp, instant hit and damage cues with quiet movement audio, in Sound Pack Studio.
+- **Solo Strap by default (v2.0):** fresh installs start in Solo Strap; a saved mode is always kept.
 - **Multi-account tools:** staggered group launch, Quick-Join, window grids, Auto-Rejoin, Anti-AFK, a process tuner, server tracking, Discord Rich Presence and webhook alerts.
 - **Install and updates:** a single-file exe, a step-by-step first-run installer, a clean uninstaller, and an opt-in updater: a gold banner tells you about a new release, and nothing downloads until you choose to.
 
 ## Download and install
 
-1. Download **`YTZStrap-v<version>.Installer.exe`** (for example `YTZStrap-v1.9.Installer.exe`) from the
+1. Download **`YTZStrap-v<version>.Installer.exe`** (for example `YTZStrap-v2.0.Installer.exe`) from the
    [latest release](https://github.com/YTZCooper-jason/YTZStrap/releases/latest). It's a single
    standalone file, and you **don't need to install .NET**.
 2. Run it. On the first run the installer offers to:
@@ -119,17 +127,17 @@ installer.
 
 ### Publishing a release (so the updater finds it)
 
-1. Bump `<Version>`, `<AssemblyVersion>`, `<FileVersion>` (`1.9.0.0`) and `<InformationalVersion>`
-   (`1.9`) in `RobloxAccountManager.csproj`. Every title, badge, the installer, the updater and the
+1. Bump `<Version>`, `<AssemblyVersion>`, `<FileVersion>` (`2.0.0.0`) and `<InformationalVersion>`
+   (`2.0`) in `RobloxAccountManager.csproj`. Every title, badge, the installer, the updater and the
    tray read the version from there.
 2. Run `dotnet publish -c Release`. Besides the normal publish folder, this writes
-   `YTZStrap-v1.9.Installer.exe` to `Desktop\YTZStrap-Release\` and `OneDrive\Desktop\YTZStrap-Release\`,
+   `YTZStrap-v2.0.Installer.exe` to `Desktop\YTZStrap-Release\` and `OneDrive\Desktop\YTZStrap-Release\`,
    and removes older `YTZStrap*.exe` files there. It also writes a ready-to-paste `RELEASE_NOTES.md`
    next to it: the version header, the changes from `RELEASE_CHANGES.md` (edit that file before each
    release), the file size and SHA-256, and installation instructions. (Change the folders with
    `-p:YtzReleaseExportDirs="<a>;<b>"`, or turn this off with `-p:YtzSkipReleaseExport=true`.)
-3. Create a release on https://github.com/YTZCooper-jason/YTZStrap/releases/new tagged **`v1.9`**
-   and attach **`YTZStrap-v1.9.Installer.exe`**. The updater accepts any `.exe` asset whose name starts with
+3. Create a release on https://github.com/YTZCooper-jason/YTZStrap/releases/new tagged **`v2.0`**
+   and attach **`YTZStrap-v2.0.Installer.exe`**. The updater accepts any `.exe` asset whose name starts with
    `YTZStrap`. Paste `RELEASE_NOTES.md` as the release description: YTZStrap shows it in the update window.
 
 ## Command-line options
