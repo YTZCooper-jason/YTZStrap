@@ -657,6 +657,7 @@ public partial class Form1
         // v2.0: Presets and Low Latency & Network pages, Reconnect Server, the current-preset pill.
         BuildYtzV20Pages();
         BuildYtzV21Pages(); // v2.1: Windows Optimization
+        BuildYtzV23Pages(); // v2.3: Health Dashboard
 
         foreach (TabPage page in tabMain.TabPages)
         {
@@ -846,6 +847,21 @@ public partial class Form1
         };
         windows.Pages.Add(("Windows Optimization", tabYtzWinOpt));
         _strapSections.Add(windows);
+
+        // v2.3 (appended: index 12): Health Dashboard, in both modes. Solo Strap: right under
+        // Windows Optimization; Multi-Alt: right under Windows Optimization too (MultiOrder 27).
+        engine.SoloOrder = 4;
+        mods.SoloOrder = 5;
+        sessions.SoloOrder = 6;
+        appearance.SoloOrder = 7;
+        var health = new StrapSection("Health Dashboard", "Live health of Windows, your Roblox clients, the network and " + AppBrand.Name, "")
+        {
+            Modes = StrapAppModes.Both,
+            SoloOrder = 3,
+            MultiOrder = 27
+        };
+        health.Pages.Add(("Health Dashboard", tabYtzHealth));
+        _strapSections.Add(health);
     }
 
     // Smallest default client area (96 DPI); grows when a page needs more.
@@ -3280,7 +3296,7 @@ public partial class Form1
             "•  Phase 8: Anti-AFK loop (F8), webhook alerts, server filters, tray actions, privacy.\n" +
             "•  Phase 9: skyboxes, cursor && sound slots, render tuner, Auto-Cycle, client health, pins.\n" +
             "•  Phase 10: 10 color designs, Roblox logo && UI tint, branded Roblox windows.\n" +
-            "•  v1.2–v2.2: installer, HUD, Presets, low latency, Windows tuning.",
+            "•  v1.2–v2.3: installer, HUD, Presets, Windows tuning, Health Dashboard.",
             16, 46, 438, muted: true, StrapFonts.Small, height: 236);
 
         // ---- Phase 4: Config Backup ----

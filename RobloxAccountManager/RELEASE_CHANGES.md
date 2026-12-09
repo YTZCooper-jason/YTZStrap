@@ -1,19 +1,22 @@
-## What's new in v2.2
+## What's new in v2.3
 
-### One clean version on disk after every update or install
-- **Update swapper:** as soon as the previous YTZStrap.exe exits, the verified `Updates\YTZStrap-update.exe` replaces `%LocalAppData%\YTZStrap\YTZStrap.exe`, the previous version's `YTZStrap.exe.old` is deleted at once, and the `Updates\` staging folder is emptied before the new version starts.
-- **Startup sweep:** the moment the new version starts, a fast clean-up pass (with a brief retry while Windows Defender lets go of a file) deletes any `*.old` file in `%LocalAppData%\YTZStrap\`, leftover files in `Updates\`, and older `YTZStrap-v*.Installer.exe` files in your Downloads folder whose version is lower than the one running. A newer update you chose to launch later is kept, and no other folder is touched.
-- **Installer:** installing from a downloaded `YTZStrap-vX.Y.Installer.exe` renames the previous `YTZStrap.exe` aside, puts the new one in place and deletes the old one immediately (if the move fails, the previous version is put back). Older installers in Downloads are removed too.
+### Health Dashboard
+- A new **Health Dashboard** item in the sidebar, in both modes (Solo Strap: under Windows Optimization; Multi-Alt: under Windows Optimization).
+- A live **Health Score from 0 to 100**, with its band in the theme's status colours: **90-100 Excellent**, **75-89 Good**, **50-74 Needs Attention**, **0-49 Poor**.
+- Four sections, each row with a colour-coded status dot:
+  - **System Health:** current power plan, Windows Game Mode, timer resolution, available and total RAM, Windows uptime.
+  - **Process Health:** Roblox process detected, Main protected client detected, the Main client's priority, its EcoQoS (power throttling) state, and Solo Boost status.
+  - **Network Health:** active DNS profile (provider name only, never an address), live game ping, and connection type and speed.
+  - **YTZStrap Status:** active FastFlag profile and preset, Roblox UI theme sync, the isolated client, the last Windows Optimization time (with how many of the six are active), and the current version.
+- Hover any row for the details and the recommended fix. The Network card shows the top fix for the biggest issue, and **Refresh Now** re-checks everything immediately.
 
-### Windows Optimization: native, idempotent, crash-proof
-- **No more PowerShell.** Optimize and Restore now start `YTZStrap.exe` itself with Administrator rights through Windows' own UAC prompt (`--win-opt-apply` / `--win-opt-restore` with the backup file). That small, window-less mode writes the registry with .NET's `Microsoft.Win32.Registry` and runs `powercfg.exe` directly. This removes the Windows Defender behavior-monitoring locks (`DELETE_PENDING` / access denied) that the elevated PowerShell script triggered, and the silent crash on repeated clicks.
-- **Safe to press again and again.** Every step of Apply and Restore (power plan lookup and creation, each registry group, the status pill refresh) is guarded. A second Apply keeps your saved originals, reuses an existing Ultimate Performance plan instead of creating a duplicate, and never closes the main window.
-- **Locked down.** The elevated mode only accepts `windows_system_backup.json` and only writes the documented values of the six tweaks, whatever the file contains.
-- With all six optimizations active, the button reads **Re-Apply Windows Optimization (Admin)**.
+### How the score works
+- Each check has a weight. Good counts fully, a warning counts half, and a critical problem counts nothing.
+- Checks that don't apply right now (no game running, a feature switched off) are left out, so they never lower the score.
 
-### YTZStrap always opens when you click it
-- Starting `YTZStrap.exe` while it is already running (minimized, hidden in the tray or behind other windows) now restores that window and brings it to the front.
-- If the running instance is frozen and doesn't answer within 1.5 seconds, it is closed cleanly and the new start opens normally.
-
-### Safety
-- Everything stays on disk and in standard Windows settings. Roblox's files, memory, network packets and physics are never touched, and running Roblox clients are never changed by automated checks.
+### Light and safe
+- Everything is read-only: registry reads, Windows memory and timer queries, and query-only process reads. Nothing is changed.
+- During automated checks (`--no-background-tune` / `--layout-audit`), no Roblox process is opened.
+- The dashboard only polls while it is on screen (every 3 seconds). Slower checks, such as the power plan, the theme manifest and the isolated client, are cached for a minute.
+- It reuses YTZStrap's existing services (Solo Game Boost, Windows Optimization, Low Latency & Network, Client Theme Sync and the isolated client manager) rather than repeating their logic.
+- Built as a foundation for Auto Heal, a Repair Wizard, Diagnostics Export, Historical Tracking and Performance Graphs.

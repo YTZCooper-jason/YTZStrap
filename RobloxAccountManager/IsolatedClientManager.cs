@@ -529,26 +529,38 @@ public static class IsolatedClientManager
     }
 
     /// <summary>"version-xxxx · synced 12:30 (… linked, … copied)" for Client Health, or why there is none.</summary>
-    public static string DescribeStatus()
+    public static string DescribeStatus() => GetHealth().Text;
+
+    /// <summary>v2.3: the isolated client's state, for the Client Health dashboard.</summary>
+    public enum IsolationState
+    {
+        Synced,
+        NotBuilt,
+        RobloxMissing,
+        Unknown
+    }
+
+    /// <summary>v2.3: DescribeStatus as a state plus its text (read-only; no path is in the text).</summary>
+    public static (IsolationState State, string Text, DateTime? SyncedUtc) GetHealth()
     {
         try
         {
             string? vanilla = RobloxLauncher.FindVanillaRobloxPlayerBetaPath();
-            if (vanilla == null) return "Roblox is not installed.";
+            if (vanilla == null) return (IsolationState.RobloxMissing, "Roblox is not installed.", null);
 
             string hash = Path.GetFileName(Path.GetDirectoryName(vanilla)) ?? "?";
             string target = Path.Combine(ClientRoot, hash);
             ClientMarker? marker = ReadMarker(target);
             if (marker == null || !marker.Matches(vanilla))
             {
-                return "isolated copy not built yet (made on the next launch)";
+                return (IsolationState.NotBuilt, "isolated copy not built yet (made on the next launch)", null);
             }
 
-            return "isolated copy synced " + marker.SyncedUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm") + ", stock untouched";
+            return (IsolationState.Synced, "isolated copy synced " + marker.SyncedUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm") + ", stock untouched", marker.SyncedUtc);
         }
         catch (Exception ex)
         {
-            return "status unavailable (" + ex.Message + ")";
+            return (IsolationState.Unknown, "status unavailable (" + ex.Message + ")", null);
         }
     }
 

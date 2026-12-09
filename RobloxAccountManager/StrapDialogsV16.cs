@@ -379,14 +379,14 @@ public sealed class WhatsNewDialog : StrapDialogBase
 {
     public static readonly IReadOnlyList<(string Title, string Text)> Highlights = new[]
     {
-        // v2.2 highlights (with the v2.1 essentials).
-        ("One Clean Version on Disk", "After every update or install, the old YTZStrap.exe.old, leftover Updates files and older installers in Downloads are deleted at once."),
-        ("Native Windows Optimizer", "Optimize and Restore run YTZStrap itself with Administrator rights: no PowerShell, no Defender file locks."),
-        ("Safe to Re-Apply", "Every step is guarded: pressing it again reuses your Ultimate Performance plan and never closes the window."),
-        ("Always Opens When Clicked", "Starting YTZStrap again brings the running window to the front, even from the tray; a frozen one is replaced."),
-        ("Windows Optimization Tab", "Six standard Windows tweaks for lower latency and smoother frames, with live Optimized / Windows Default pills."),
-        ("Consent First, 1-Click Restore", "A clear dialog and Windows' UAC prompt come first; your originals are backed up and come back in one click."),
-        ("Presets & Solo Game Boost", "1-click presets, High priority for your Solo game, live server ping and Reconnect Server.")
+        // v2.3 highlights (with the v2.1-v2.2 essentials).
+        ("Health Dashboard", "A live 0-100 health score: Excellent, Good, Needs Attention or Poor, in both modes."),
+        ("System, Process & Network Checks", "Power plan, Game Mode, timer, RAM, uptime, client priority, EcoQoS, Solo Boost, DNS, ping and connection."),
+        ("YTZStrap Status at a Glance", "Active profile, theme sync, the isolated client, last Windows optimization and your version."),
+        ("Hover for the Fix", "Every row explains itself and suggests the fix; read-only, and it only polls while the page is open."),
+        ("Native Windows Optimizer", "Optimize and Restore run YTZStrap itself with Administrator rights: no PowerShell, safe to re-apply."),
+        ("One Clean Version on Disk", "Old binaries, leftover update files and older installers are deleted after every update or install."),
+        ("Always Opens When Clicked", "Starting YTZStrap again brings the running window to the front, even from the tray.")
     };
 
     public WhatsNewDialog(string version)

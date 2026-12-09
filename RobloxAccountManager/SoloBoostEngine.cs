@@ -1,4 +1,4 @@
-// YTZStrap - Built by YTZ / Cooper_jason. Licensed under GPL-3.0 (see LICENSE).
+﻿// YTZStrap - Built by YTZ / Cooper_jason. Licensed under GPL-3.0 (see LICENSE).
 using System.ComponentModel;
 using System.Runtime.InteropServices;
 
@@ -66,6 +66,9 @@ public sealed class SoloBoostEngine : IDisposable
     private static extern bool SetProcessInformation(IntPtr process, int infoClass, ref PROCESS_POWER_THROTTLING_STATE info, int size);
 
     [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool GetProcessInformation(IntPtr process, int infoClass, ref PROCESS_POWER_THROTTLING_STATE info, int size);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool SetProcessWorkingSetSize(IntPtr process, IntPtr min, IntPtr max);
 
     [DllImport("kernel32.dll", SetLastError = true)]
@@ -106,6 +109,46 @@ public sealed class SoloBoostEngine : IDisposable
     }
 
     public SoloBoostStatus Status => _status;
+
+    /// <summary>
+    /// v2.3 (Client Health): reads a process's priority class and whether Windows power throttling
+    /// (EcoQoS) is switched off for it, with PROCESS_QUERY_LIMITED_INFORMATION only: nothing is
+    /// changed. throttlingOff is null when Windows does not report it. False when the process could
+    /// not be opened. Under --no-background-tune / --layout-audit no process is opened at all.
+    /// </summary>
+    public static bool TryReadProcessState(int pid, out System.Diagnostics.ProcessPriorityClass? priority, out bool? throttlingOff)
+    {
+        priority = null;
+        throttlingOff = null;
+        if (pid <= 0 || LiveClientGuard.BackgroundTuneDisabled) return false;
+
+        IntPtr handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
+        if (handle == IntPtr.Zero) return false;
+
+        try
+        {
+            uint cls = GetPriorityClass(handle);
+            if (cls != 0) priority = (System.Diagnostics.ProcessPriorityClass)(int)cls;
+
+            var state = new PROCESS_POWER_THROTTLING_STATE { Version = PROCESS_POWER_THROTTLING_CURRENT_VERSION };
+            if (GetProcessInformation(handle, ProcessPowerThrottling, ref state, Marshal.SizeOf<PROCESS_POWER_THROTTLING_STATE>()))
+            {
+                // Off = YTZStrap (or the game) took control of EXECUTION_SPEED and cleared it.
+                throttlingOff = (state.ControlMask & PROCESS_POWER_THROTTLING_EXECUTION_SPEED) != 0 &&
+                                (state.StateMask & PROCESS_POWER_THROTTLING_EXECUTION_SPEED) == 0;
+            }
+
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+        finally
+        {
+            CloseHandle(handle);
+        }
+    }
 
     /// <summary>True while pid is a boosted Solo client.</summary>
     public bool IsBoosted(int pid)

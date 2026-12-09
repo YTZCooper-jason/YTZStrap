@@ -53,6 +53,10 @@ public sealed class WindowsSystemBackup
     public string? OriginalPowerSchemeName { get; set; }
     public string? CreatedPowerScheme { get; set; }
     public bool Applied { get; set; }
+
+    /// <summary>v2.3: when the last successful Apply ran (Client Health's "Last Optimization Time").</summary>
+    public DateTime? LastAppliedUtc { get; set; }
+
     public List<WinRegistryBackupEntry> Values { get; set; } = new();
 }
 
@@ -941,6 +945,7 @@ public static class WindowsOptimizer
             string? created = run.Lines.Where(l => l.StartsWith("CREATED ", StringComparison.Ordinal)).Select(l => ValidGuid(l[8..].Trim())).LastOrDefault();
             if (created != null) backup.CreatedPowerScheme = created;
             backup.Applied = true;
+            backup.LastAppliedUtc = DateTime.UtcNow;
             try
             {
                 SaveBackup(dataFolder, backup);
