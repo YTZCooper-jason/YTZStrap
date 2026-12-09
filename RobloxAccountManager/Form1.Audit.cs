@@ -66,6 +66,7 @@ public partial class Form1
 
                         TabPage page = _strapSections[s].Pages[p].Page;
                         if (page == tabYtzHealth) await WaitForYtzHealthSampleAsync(); // v2.3: audit real values, not "Checking…"
+                        if (page == tabYtzRepair) await WaitForYtzRepairSampleAsync(); // v2.4
                         string name = (mode == AppModeSolo ? "Solo" : "MultiAlt") + " - " + _strapSections[s].Title + " - " + _strapSections[s].Pages[p].Label;
                         List<string> found = AuditYtzPage(page);
                         if (page == tabYtzWinOpt) found.AddRange(AuditYtzWinOptButtonLabels()); // v2.2: both labels fit

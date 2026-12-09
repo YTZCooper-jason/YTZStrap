@@ -183,13 +183,14 @@ public partial class Form1
         if (note != null) lblStatus.Text = note;
     }
 
-    private async Task OptimizeYtzWindowsAsync()
+    /// <summary>Consent dialog, then the elevated apply. v2.4: returns the result (null when busy or declined) for the Repair Wizard.</summary>
+    private async Task<WinOptRunResult?> OptimizeYtzWindowsAsync()
     {
-        if (_ytzWinOptBusy) return;
+        if (_ytzWinOptBusy) return null;
         if (!WindowsOptimizationConsentDialog.Ask(this))
         {
             lblStatus.Text = "Windows Optimization cancelled: nothing was changed.";
-            return;
+            return null;
         }
 
         SetYtzWinOptBusy(true, "Saving your current Windows settings, then waiting for Administrator approval…");
@@ -197,7 +198,7 @@ public partial class Form1
         {
             string data = StrapDataFolder;
             WinOptRunResult result = await Task.Run(() => WindowsOptimizer.Apply(data));
-            if (IsDisposed) return;
+            if (IsDisposed) return result;
 
             lblStatus.Text = result.Cancelled ? result.Message
                 : result.Ran ? "✓ Windows Optimization: " + result.Message + " Restart Windows for the full effect."
@@ -206,6 +207,7 @@ public partial class Form1
                 ? "Optimized. Your original settings are saved in StrapData\\" + WindowsOptimizer.BackupFileName + ". A restart gives the full effect."
                 : result.Message;
             _strapTips?.SetToolTip(lblYtzWinOptNote, lblYtzWinOptNote.Text);
+            return result;
         }
         finally
         {

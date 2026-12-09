@@ -1,4 +1,4 @@
-namespace RobloxAccountManager;
+﻿namespace RobloxAccountManager;
 
 /// <summary>
 /// v1.1: beginner-friendly settings across the whole app. Nothing here changes what a setting
@@ -58,7 +58,7 @@ public partial class Form1
                 "Home & Launch" => "Pick an account and a game, then press Launch",
                 "Presets" => "1-click setups: low latency, potato alts, maximum graphics, AFK grind and more", // v2.0
                 "Windows Optimization" => "Tune Windows itself for lower latency and smoother frames: backed up and restorable in one click", // v2.1
-                "Health Dashboard" => "A live 0-100 health score for Windows, your Roblox clients, the network and YTZStrap (read-only)", // v2.3
+                "Health Dashboard" => "A live 0-100 health score for Windows, Roblox, the network and YTZStrap, plus safe one-click repairs", // v2.3 / v2.4
                 _ => section.Subtitle
             };
         }

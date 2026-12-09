@@ -1,4 +1,4 @@
-// YTZStrap - Built by YTZ / Cooper_jason. Licensed under GPL-3.0 (see LICENSE).
+﻿// YTZStrap - Built by YTZ / Cooper_jason. Licensed under GPL-3.0 (see LICENSE).
 using System.ComponentModel;
 using System.Drawing.Drawing2D;
 
@@ -379,13 +379,14 @@ public sealed class WhatsNewDialog : StrapDialogBase
 {
     public static readonly IReadOnlyList<(string Title, string Text)> Highlights = new[]
     {
-        // v2.3 highlights (with the v2.1-v2.2 essentials).
-        ("Health Dashboard", "A live 0-100 health score: Excellent, Good, Needs Attention or Poor, in both modes."),
-        ("System, Process & Network Checks", "Power plan, Game Mode, timer, RAM, uptime, client priority, EcoQoS, Solo Boost, DNS, ping and connection."),
-        ("YTZStrap Status at a Glance", "Active profile, theme sync, the isolated client, last Windows optimization and your version."),
-        ("Hover for the Fix", "Every row explains itself and suggests the fix; read-only, and it only polls while the page is open."),
+        // v2.4 highlights (with the v2.1-v2.3 essentials).
+        ("Repair Wizard", "Health Dashboard > Repair Wizard lists every active issue with its severity, recommended fix and repair."),
+        ("One-Click Safe Repairs", "Fix Selected Issue or Fix All Safe Issues: timer & Solo Boost, theme sync and the isolated client."),
+        ("Auto Heal (Optional)", "Automatically Repair Safe Issues: each issue at most once a day, and Windows is never changed without you."),
+        ("Repair History", "Date, issue, action, result and notes for every repair, stored only on this PC: no telemetry, no cloud."),
+        ("Health Dashboard", "A live 0-100 health score for Windows, your Roblox clients, the network and YTZStrap, in both modes."),
         ("Native Windows Optimizer", "Optimize and Restore run YTZStrap itself with Administrator rights: no PowerShell, safe to re-apply."),
-        ("One Clean Version on Disk", "Old binaries, leftover update files and older installers are deleted after every update or install."),
+
         ("Always Opens When Clicked", "Starting YTZStrap again brings the running window to the front, even from the tray.")
     };
 

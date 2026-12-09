@@ -1,22 +1,29 @@
-## What's new in v2.3
+## What's new in v2.4
 
-### Health Dashboard
-- A new **Health Dashboard** item in the sidebar, in both modes (Solo Strap: under Windows Optimization; Multi-Alt: under Windows Optimization).
-- A live **Health Score from 0 to 100**, with its band in the theme's status colours: **90-100 Excellent**, **75-89 Good**, **50-74 Needs Attention**, **0-49 Poor**.
-- Four sections, each row with a colour-coded status dot:
-  - **System Health:** current power plan, Windows Game Mode, timer resolution, available and total RAM, Windows uptime.
-  - **Process Health:** Roblox process detected, Main protected client detected, the Main client's priority, its EcoQoS (power throttling) state, and Solo Boost status.
-  - **Network Health:** active DNS profile (provider name only, never an address), live game ping, and connection type and speed.
-  - **YTZStrap Status:** active FastFlag profile and preset, Roblox UI theme sync, the isolated client, the last Windows Optimization time (with how many of the six are active), and the current version.
-- Hover any row for the details and the recommended fix. The Network card shows the top fix for the biggest issue, and **Refresh Now** re-checks everything immediately.
+### Repair Wizard
+- A new **Repair Wizard** page next to the Health Dashboard (sidebar **Health Dashboard**, then **Repair Wizard** at the top right), in both Solo Strap and Multi-Alt.
+- Shows the current **Health Score** and band, and every **active issue** from the Health Dashboard, most costly first, with its **severity**, **description**, **recommended fix** and **repair availability**:
+  - **Safe · 1-click:** uses only YTZStrap's own settings and files.
+  - **Needs approval (UAC):** changes Windows, so it always asks first.
+  - **Manual:** needs you (for example a network cable or closing programs). The wizard shows the recommended fix.
+- **Fix Selected Issue** repairs the highlighted issue (double-clicking a row does the same). **Fix All Safe Issues** runs every safe repair. **Re-check** samples everything again.
 
-### How the score works
-- Each check has a weight. Good counts fully, a warning counts half, and a critical problem counts nothing.
-- Checks that don't apply right now (no game running, a feature switched off) are left out, so they never lower the score.
+### Supported repairs
+All of them reuse YTZStrap features that already existed:
+- **Power plan and missing Windows settings:** re-applies **Windows Optimization**. As before, you see the consent dialog, your settings are backed up, and Windows' UAC prompt appears. Restore stays one click. This repair only runs when you ask for it.
+- **Timer resolution, client priority and EcoQoS:** re-applies **Solo Game Boost** (1 ms timer, High priority, no power throttling for your Main client). If Solo Game Boost is off, only a manual fix turns it on.
+- **Theme sync:** rebuilds the Roblox UI tint in YTZStrap's isolated client. The originals stay backed up.
+- **Isolated client:** rebuilds YTZStrap's own client copy for the installed Roblox version. Stock Roblox is only read.
+- **DNS:** not repaired. YTZStrap only benchmarks resolvers and never changes which DNS Windows uses. Compare them on Low Latency & Network.
+- Nothing ever touches Roblox's memory, network traffic, security or program code.
 
-### Light and safe
-- Everything is read-only: registry reads, Windows memory and timer queries, and query-only process reads. Nothing is changed.
-- During automated checks (`--no-background-tune` / `--layout-audit`), no Roblox process is opened.
-- The dashboard only polls while it is on screen (every 3 seconds). Slower checks, such as the power plan, the theme manifest and the isolated client, are cached for a minute.
-- It reuses YTZStrap's existing services (Solo Game Boost, Windows Optimization, Low Latency & Network, Client Theme Sync and the isolated client manager) rather than repeating their logic.
-- Built as a foundation for Auto Heal, a Repair Wizard, Diagnostics Export, Historical Tracking and Performance Graphs.
+### Auto Heal (optional, off by default)
+- **Automatically Repair Safe Issues** checks health once a minute and repairs a safe issue **once** when it appears.
+- The same issue is not repaired automatically again for 24 hours, even if the repair failed, so it can never loop.
+- Auto Heal never changes Windows settings and never switches on a setting you turned off. Theme and isolated-client repairs wait until Roblox is closed.
+- It never runs during automated checks (`--no-background-tune` / `--layout-audit`).
+
+### Repair History
+- Every repair is recorded with its **date and time**, **issue**, **action taken**, **result** and **notes**. Repairs made by Auto Heal are marked.
+- Stored only on this PC in `StrapData\repair_history.json` (the newest 200). Personal paths and names are replaced with placeholders such as `%LOCALAPPDATA%`.
+- No telemetry and no cloud sync.

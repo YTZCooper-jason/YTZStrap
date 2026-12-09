@@ -1,4 +1,4 @@
-// === PART 1 OF 5: START ===
+﻿// === PART 1 OF 5: START ===
 using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
@@ -136,6 +136,9 @@ public sealed class StrapSettings
     public string HudScale { get; set; } = "Standard";
     public string ActivePreset { get; set; } = string.Empty;
     public bool AutoTileAfterGroupLaunch { get; set; } = false;
+
+    // v2.4: Repair Wizard "Automatically Repair Safe Issues" (Auto Heal). Off until the user turns it on.
+    public bool AutoHealSafeIssues { get; set; } = false;
 
     private static readonly JsonSerializerOptions Options = new() { WriteIndented = true };
 
@@ -658,6 +661,7 @@ public partial class Form1
         BuildYtzV20Pages();
         BuildYtzV21Pages(); // v2.1: Windows Optimization
         BuildYtzV23Pages(); // v2.3: Health Dashboard
+        BuildYtzV24Pages(); // v2.4: Repair Wizard & Auto Heal
 
         foreach (TabPage page in tabMain.TabPages)
         {
@@ -861,6 +865,7 @@ public partial class Form1
             MultiOrder = 27
         };
         health.Pages.Add(("Health Dashboard", tabYtzHealth));
+        health.Pages.Add(("Repair Wizard", tabYtzRepair)); // v2.4: next to the dashboard (sub-navigation)
         _strapSections.Add(health);
     }
 
@@ -2641,6 +2646,7 @@ public partial class Form1
         ThemeManager.StyleDataGridView(dgvStrapSessions, true);
         dgvStrapSessions.BackgroundColor = StrapPalette.Surface;
         StyleYtzPhase6Grids();
+        ReapplyYtzV24Chrome(); // v2.4: Repair Wizard
 
         pnlStrapSidebar.Invalidate(true);
         pnlStrapHeader.Invalidate(true);
@@ -3296,7 +3302,7 @@ public partial class Form1
             "•  Phase 8: Anti-AFK loop (F8), webhook alerts, server filters, tray actions, privacy.\n" +
             "•  Phase 9: skyboxes, cursor && sound slots, render tuner, Auto-Cycle, client health, pins.\n" +
             "•  Phase 10: 10 color designs, Roblox logo && UI tint, branded Roblox windows.\n" +
-            "•  v1.2–v2.3: installer, HUD, Presets, Windows tuning, Health Dashboard.",
+            "•  v1.2–v2.4: installer, HUD, Presets, Windows tuning, Health Dashboard, Repair Wizard.",
             16, 46, 438, muted: true, StrapFonts.Small, height: 236);
 
         // ---- Phase 4: Config Backup ----

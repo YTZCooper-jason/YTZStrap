@@ -42,6 +42,7 @@
 - **Native elevated optimizer (v2.2):** Apply and Restore now run YTZStrap.exe itself with Administrator rights (`--win-opt-apply` / `--win-opt-restore`), writing the registry with .NET and calling `powercfg.exe` directly: no PowerShell. Every step is guarded, so pressing **Optimize Windows for Gaming (Admin)** again is safe, reuses an existing Ultimate Performance plan instead of creating duplicates, and never closes the window. With all six active the button reads **Re-Apply Windows Optimization (Admin)**.
 - **One clean version on disk (v2.2):** after an update or install, the previous `YTZStrap.exe.old`, any leftover `Updates\` files and older `YTZStrap-v*.Installer.exe` files in your Downloads folder are deleted right away.
 - **Health Dashboard (v2.3):** a new sidebar page in both modes with a live **0-100 health score** (90-100 Excellent, 75-89 Good, 50-74 Needs Attention, 0-49 Poor) and colour-coded checks: power plan, Game Mode, timer resolution, RAM and uptime; the Roblox process, your protected Main client, its priority, EcoQoS and Solo Boost; DNS profile, live ping and connection; and the active profile, theme sync, isolated client, last Windows optimization and version. Every check is read-only, hover any row for the details and the recommended fix, and it only polls while the page is open.
+- **Repair Wizard & Auto Heal (v2.4):** **Health Dashboard > Repair Wizard** lists every active issue with its severity, description, recommended fix and whether YTZStrap can repair it. **Fix Selected Issue** and **Fix All Safe Issues** use YTZStrap's own tools only (Solo Game Boost's timer and priority, Roblox UI theme sync, the isolated client); Windows Optimization repairs always ask first and go through Windows' UAC prompt. The optional **Automatically Repair Safe Issues** (Auto Heal) repairs each safe issue at most once a day and never switches a setting back on. Every repair is kept in a local history (StrapData\repair_history.json): no telemetry, no cloud sync.
 - **Always opens when clicked (v2.2):** starting YTZStrap while it is already running brings the existing window to the front, even from the tray. If that instance is frozen and doesn't answer within 1.5 s, it is closed and the new one starts.
 - **Presets tab (v2.0):** 1-click cards in both modes: Pure Performance & Low Latency (Competitive Pro), Potato Mode for All Alts, Maximum Graphics & Visuals, AFK Grind & Auto-Recovery, Clean Vanilla Safe Mode and Laptop & Battery Saver. A "Current Preset" pill shows on the Presets page and Solo Home.
 - **Solo Game Boost (v2.0, on by default):** your Solo / Main game gets High priority, no Windows power throttling (EcoQoS) and a 1 ms Windows timer while it runs, plus one gentle memory trim 25 s after launch (never mid-game). Alts are never boosted.
@@ -56,7 +57,7 @@
 
 ## Download and install
 
-1. Download **`YTZStrap-v<version>.Installer.exe`** (for example `YTZStrap-v2.3.Installer.exe`) from the
+1. Download **`YTZStrap-v<version>.Installer.exe`** (for example `YTZStrap-v2.4.Installer.exe`) from the
    [latest release](https://github.com/YTZCooper-jason/YTZStrap/releases/latest). It's a single
    standalone file, and you **don't need to install .NET**.
 2. Run it. On the first run the installer offers to:
@@ -133,17 +134,17 @@ installer.
 
 ### Publishing a release (so the updater finds it)
 
-1. Bump `<Version>`, `<AssemblyVersion>`, `<FileVersion>` (`2.3.0.0`) and `<InformationalVersion>`
-   (`2.3`) in `RobloxAccountManager.csproj`. Every title, badge, the installer, the updater and the
+1. Bump `<Version>`, `<AssemblyVersion>`, `<FileVersion>` (`2.4.0.0`) and `<InformationalVersion>`
+   (`2.4`) in `RobloxAccountManager.csproj`. Every title, badge, the installer, the updater and the
    tray read the version from there.
 2. Run `dotnet publish -c Release`. Besides the normal publish folder, this writes
-   `YTZStrap-v2.3.Installer.exe` to `Desktop\YTZStrap-Release\` and `OneDrive\Desktop\YTZStrap-Release\`,
+   `YTZStrap-v2.4.Installer.exe` to `Desktop\YTZStrap-Release\` and `OneDrive\Desktop\YTZStrap-Release\`,
    and removes older `YTZStrap*.exe` files there. It also writes a ready-to-paste `RELEASE_NOTES.md`
    next to it: the version header, the changes from `RELEASE_CHANGES.md` (edit that file before each
    release), the file size and SHA-256, and installation instructions. (Change the folders with
    `-p:YtzReleaseExportDirs="<a>;<b>"`, or turn this off with `-p:YtzSkipReleaseExport=true`.)
-3. Create a release on https://github.com/YTZCooper-jason/YTZStrap/releases/new tagged **`v2.3`**
-   and attach **`YTZStrap-v2.3.Installer.exe`**. The updater accepts any `.exe` asset whose name starts with
+3. Create a release on https://github.com/YTZCooper-jason/YTZStrap/releases/new tagged **`v2.4`**
+   and attach **`YTZStrap-v2.4.Installer.exe`**. The updater accepts any `.exe` asset whose name starts with
    `YTZStrap`. Paste `RELEASE_NOTES.md` as the release description: YTZStrap shows it in the update window.
 
 ## Command-line options
