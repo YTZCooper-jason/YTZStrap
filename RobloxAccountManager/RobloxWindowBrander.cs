@@ -6,7 +6,7 @@ namespace RobloxAccountManager;
 
 /// <summary>
 /// Phase 10 / v1.1 (YTZStrap): Roblox client window &amp; taskbar branding with standard Win32 window
-/// APIs only: SetWindowTextW for the title (title bar, Alt+Tab, taskbar) and SendMessageTimeoutW
+/// APIs only: SendMessageTimeoutW with WM_SETTEXT for the title (title bar, Alt+Tab, taskbar) and
 /// with WM_SETICON (ICON_SMALL / ICON_BIG) for the icon, using the YTZ monogram in the active
 /// color design. Nothing reads or writes process memory or binaries.
 ///
@@ -20,6 +20,11 @@ namespace RobloxAccountManager;
 /// - The original title and icons are remembered per window and put back when branding is
 ///   turned off or the app closes (our icon handles die with this process).
 /// - Does nothing at all while LiveClientGuard.BackgroundTuneDisabled (--no-background-tune).
+/// - v1.8 (no black-screen flicker): a window is left alone for the first LaunchGraceSeconds after
+///   its process starts (Roblox is creating its window and swapchain), its title is sent at most
+///   MaxTitleSends times (if Roblox keeps resetting it, Roblox wins instead of a tug of war), the
+///   icons are sent once per color design, and WM_SETTEXT goes through SendMessageTimeout so a
+///   busy game thread is never waited on.
 /// </summary>
 public sealed class RobloxWindowBrander : IDisposable
 {
@@ -33,6 +38,9 @@ public sealed class RobloxWindowBrander : IDisposable
     private const uint SMTO_ABORTIFHUNG = 0x0002;
     private const uint SMTO_NORMAL = 0x0000;
     private const uint MessageTimeoutMs = 500;
+    private const uint WM_SETTEXT = 0x000C;
+    public const int LaunchGraceSeconds = 20;  // v1.8
+    public const int MaxTitleSends = 3;        // v1.8
 
     private sealed class Branded
     {
@@ -41,6 +49,8 @@ public sealed class RobloxWindowBrander : IDisposable
         public IntPtr OriginalSmall;
         public IntPtr OriginalBig;
         public int IconGeneration = -1;
+        public int TitleSends;           // v1.8
+        public string? LastSentTitle;    // v1.8
     }
 
     private readonly object _lock = new();
@@ -109,7 +119,8 @@ public sealed class RobloxWindowBrander : IDisposable
                 return;
             }
 
-            HashSet<int> pids = RobloxPids();
+            Dictionary<int, DateTime> started = RobloxPidsWithStart();
+            HashSet<int> pids = started.Keys.ToHashSet();
             if (pids.Count == 0)
             {
                 lock (_lock) _branded.Clear();
@@ -127,9 +138,17 @@ public sealed class RobloxWindowBrander : IDisposable
                 }
             }
 
+            int waiting = 0;
             foreach ((IntPtr hwnd, int pid) in windows)
             {
                 if (IsHungAppWindow(hwnd)) continue;
+
+                // v1.8: hands off while the client is still starting (window + swapchain creation).
+                if (started.TryGetValue(pid, out DateTime startUtc) && (DateTime.UtcNow - startUtc).TotalSeconds < LaunchGraceSeconds)
+                {
+                    waiting++;
+                    continue;
+                }
 
                 string current = GetTitle(hwnd);
                 string desired = TitleFor(SafeResolve(pid));
@@ -152,7 +171,18 @@ public sealed class RobloxWindowBrander : IDisposable
 
                 // Roblox may set its own title while loading: keep the original up to date and re-brand.
                 if (!IsOurTitle(current) && current.Length > 0) state.OriginalTitle = current;
-                if (!string.Equals(current, desired, StringComparison.Ordinal)) SetWindowTextW(hwnd, desired);
+                // v1.8: only a real change is sent, and at most MaxTitleSends times per window (a new
+                // account name for the same window resets the count).
+                if (!string.Equals(current, desired, StringComparison.Ordinal))
+                {
+                    if (!string.Equals(state.LastSentTitle, desired, StringComparison.Ordinal)) state.TitleSends = 0;
+                    if (state.TitleSends < MaxTitleSends)
+                    {
+                        state.TitleSends++;
+                        state.LastSentTitle = desired;
+                        SendTitle(hwnd, desired);
+                    }
+                }
 
                 IntPtr small, big;
                 int generation;
@@ -173,7 +203,9 @@ public sealed class RobloxWindowBrander : IDisposable
                 branded++;
             }
 
-            LastNote = branded == 0 ? "No Roblox window open." : branded + " Roblox window(s) branded as " + AppBrand.Name + ".";
+            LastNote = branded == 0
+                ? (waiting > 0 ? "Waiting for Roblox to finish starting before branding its window." : "No Roblox window open.")
+                : branded + " Roblox window(s) branded as " + AppBrand.Name + ".";
         }
         catch (Exception ex)
         {
@@ -202,7 +234,7 @@ public sealed class RobloxWindowBrander : IDisposable
             try
             {
                 if (!IsWindow(hwnd) || IsHungAppWindow(hwnd)) continue;
-                if (IsOurTitle(GetTitle(hwnd))) SetWindowTextW(hwnd, state.OriginalTitle);
+                if (IsOurTitle(GetTitle(hwnd))) SendTitle(hwnd, state.OriginalTitle);
                 if (state.IconGeneration >= 0)
                 {
                     SendIcon(hwnd, ICON_SMALL, state.OriginalSmall);
@@ -259,15 +291,43 @@ public sealed class RobloxWindowBrander : IDisposable
         title.Equals(brand, StringComparison.Ordinal) ||
         title.StartsWith(brand + TitleSeparator, StringComparison.Ordinal);
 
-    private static HashSet<int> RobloxPids()
+    /// <summary>Running RobloxPlayerBeta ids with their start time (UTC; MinValue when unreadable).</summary>
+    private static Dictionary<int, DateTime> RobloxPidsWithStart()
     {
-        var pids = new HashSet<int>();
+        var pids = new Dictionary<int, DateTime>();
         foreach (Process process in Process.GetProcessesByName("RobloxPlayerBeta"))
         {
-            using (process) pids.Add(process.Id);
+            using (process)
+            {
+                DateTime start;
+                try
+                {
+                    start = process.StartTime.ToUniversalTime();
+                }
+                catch
+                {
+                    start = DateTime.MinValue;
+                }
+
+                pids[process.Id] = start;
+            }
         }
 
         return pids;
+    }
+
+    /// <summary>v1.8: WM_SETTEXT with a timeout (never blocks on a busy or hung game thread).</summary>
+    private static void SendTitle(IntPtr hwnd, string title)
+    {
+        IntPtr text = Marshal.StringToHGlobalUni(title);
+        try
+        {
+            SendMessageTimeoutW(hwnd, WM_SETTEXT, IntPtr.Zero, text, SMTO_ABORTIFHUNG | SMTO_NORMAL, MessageTimeoutMs, out _);
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(text);
+        }
     }
 
     private static List<(IntPtr, int)> FindGameWindows(HashSet<int> pids)
@@ -357,10 +417,6 @@ public sealed class RobloxWindowBrander : IDisposable
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern int GetWindowTextW(IntPtr hwnd, StringBuilder text, int maxCount);
-
-    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool SetWindowTextW(IntPtr hwnd, string text);
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern IntPtr SendMessageTimeoutW(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam, uint flags, uint timeout, out IntPtr result);

@@ -297,7 +297,7 @@ public partial class Form1
                 await Task.Delay(900);
                 problems += AuditYtzWindow(form, "Window - Update 2 Progress", folder, report);
 
-                form.DemoReady(Path.Combine(UpdateManager.StagingFolder, UpdateManager.ReleaseExeName(NextVersionHint())), 50_331_648);
+                form.DemoReady(Path.Combine(UpdateManager.StagingFolder, UpdateManager.StagedExeName), 50_331_648);
                 await Task.Delay(400);
                 problems += AuditYtzWindow(form, "Window - Update 3 Ready", folder, report);
                 form.Close();

@@ -111,10 +111,23 @@ public static class BootstrapLauncher
             splash.Show(owner);
             splash.Update();
 
+            // v1.8: the Roblox windows that already exist, so the new client's window is recognised.
+            HashSet<IntPtr> existing = await Task.Run(() => WindowArranger.FindRobloxWindows().Select(w => w.Handle).ToHashSet());
+
             await work(splash, splash.CancellationToken);
 
+            // v1.8: never keep the splash forced on top while Roblox creates its window and swapchain,
+            // and close it the moment that window appears (at most 0.9 s, as before).
+            splash.ReleaseTopMost();
             splash.Complete("Roblox is starting. Have fun!");
-            await Task.Delay(900);
+            var shown = Stopwatch.StartNew();
+            while (shown.ElapsedMilliseconds < 900 && !splash.IsDisposed)
+            {
+                await Task.Delay(60);
+                bool appeared = await Task.Run(() => WindowArranger.FindRobloxWindows().Any(w => !existing.Contains(w.Handle)));
+                if (appeared) break;
+            }
+
             return BootstrapOutcome.Launched;
         }
         catch (OperationCanceledException) when (splash.IsDisposed || splash.IsCancelRequested)
@@ -540,6 +553,7 @@ public static class BootstrapLauncher
                     splash.SetStep(3, StepConnect);
                     splash.LockCancel();
 
+                    LiveClientGuard.ThrowIfLaunchBlocked(); // v1.8
                     using Process? started = Process.Start(new ProcessStartInfo
                     {
                         FileName = exe,
@@ -687,6 +701,12 @@ public static class BootstrapLauncher
     /// </summary>
     public static bool ForwardToRoblox(string uri, out string note)
     {
+        if (LiveClientGuard.BackgroundTuneDisabled)
+        {
+            note = LiveClientGuard.LaunchBlockedNote;
+            return false;
+        }
+
         try
         {
             string? previous = GetPreviousCommand();

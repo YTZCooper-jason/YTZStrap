@@ -1,4 +1,4 @@
-﻿// === PART 1 OF 3: START ===
+// === PART 1 OF 3: START ===
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Globalization;
@@ -1533,6 +1533,8 @@ public static partial class RobloxLauncher
     /// </summary>
     public static async Task<bool> TryUpdateClientAsync(CancellationToken ct = default)
     {
+        if (LiveClientGuard.BackgroundTuneDisabled) return false; // v1.8: never starts Roblox's updater either
+
         if (!IsVersionMismatchReported && FindRobloxPlayerBetaPath() != null)
         {
             return true;
@@ -1680,6 +1682,7 @@ public static partial class RobloxLauncher
     private static async Task LaunchClientAsync(string cookie, string ticketReferer, string placeLauncherUrl,
         long browserTrackerId = 0)
     {
+        LiveClientGuard.ThrowIfLaunchBlocked(); // v1.8: before any ticket request
         string ticket = await GetTicketAsync(cookie.Trim(), ticketReferer);
 
         // Holding UpdateLock while the client starts means a launch never overlaps an update
@@ -1702,6 +1705,7 @@ public static partial class RobloxLauncher
     /// </summary>
     private static void StartClient(string ticket, string placeLauncherUrl, long savedBrowserTrackerId)
     {
+        LiveClientGuard.ThrowIfLaunchBlocked(); // v1.8: --no-background-tune never starts a client
         // v2.6.1: Fullscreen = false right before the client reads GlobalBasicSettings_13.xml,
         // even if Roblox rewrote the file since the graphics profile was switched. Never throws.
         LastWindowedBootNote = EnsureWindowedBoot();

@@ -30,12 +30,14 @@
 - **Self-healing theme (v1.7):** switching colors (e.g. Teal → Gold) automatically strips old icon-font color tables and neutralizes previously tinted UI art before the new color is applied. Repair / Reset Theme Cache stays as a manual fallback.
 - **Full vanilla uninstall (v1.7):** uninstalling restores the UI theme, sky, loading screen, fonts, crosshair and cursors, sounds, potato textures and FastFlags, and gives `roblox-player:` back to Roblox. If Roblox is open it offers **Close Roblox & Restore Vanilla Files**.
 - **Crash log (v1.7):** unexpected errors are saved to `StrapData\crash.log` with personal paths removed.
+- **Safe self-update (v1.8):** "Launch Now" closes YTZStrap first; a small hidden helper then verifies the SHA-256 again, swaps in `Updates\YTZStrap-update.exe` and starts the new version, so the running program file is never replaced while it is open.
+- **Flicker-free launches (v1.8):** the HUD sets "always on top" once instead of every second, the browser-launch splash steps aside as soon as Roblox starts, and window branding waits 20 s after a client starts and never repeats the same title or icon change.
 - **Multi-account tools:** staggered group launch, Quick-Join, window grids, Auto-Rejoin, Anti-AFK, a process tuner, server tracking, Discord Rich Presence and webhook alerts.
 - **Install and updates:** a single-file exe, a step-by-step first-run installer, a clean uninstaller, and an opt-in updater: a gold banner tells you about a new release, and nothing downloads until you choose to.
 
 ## Download and install
 
-1. Download **`YTZStrap-v<version>.Installer.exe`** (for example `YTZStrap-v1.7.Installer.exe`) from the
+1. Download **`YTZStrap-v<version>.Installer.exe`** (for example `YTZStrap-v1.8.Installer.exe`) from the
    [latest release](https://github.com/YTZCooper-jason/YTZStrap/releases/latest). It's a single
    standalone file, and you **don't need to install .NET**.
 2. Run it. On the first run the installer offers to:
@@ -112,16 +114,18 @@ installer.
 
 ### Publishing a release (so the updater finds it)
 
-1. Bump `<Version>`, `<AssemblyVersion>`, `<FileVersion>` (`1.7.0.0`) and `<InformationalVersion>`
-   (`1.7`) in `RobloxAccountManager.csproj`. Every title, badge, the installer, the updater and the
+1. Bump `<Version>`, `<AssemblyVersion>`, `<FileVersion>` (`1.8.0.0`) and `<InformationalVersion>`
+   (`1.8`) in `RobloxAccountManager.csproj`. Every title, badge, the installer, the updater and the
    tray read the version from there.
 2. Run `dotnet publish -c Release`. Besides the normal publish folder, this writes
-   `YTZStrap-v1.7.Installer.exe` to `Desktop\YTZStrap-Release\` and `OneDrive\Desktop\YTZStrap-Release\`,
-   and removes older `YTZStrap*.exe` files there. (Change the folders with
+   `YTZStrap-v1.8.Installer.exe` to `Desktop\YTZStrap-Release\` and `OneDrive\Desktop\YTZStrap-Release\`,
+   and removes older `YTZStrap*.exe` files there. It also writes a ready-to-paste `RELEASE_NOTES.md`
+   next to it: the version header, the changes from `RELEASE_CHANGES.md` (edit that file before each
+   release), the file size and SHA-256, and installation instructions. (Change the folders with
    `-p:YtzReleaseExportDirs="<a>;<b>"`, or turn this off with `-p:YtzSkipReleaseExport=true`.)
-3. Create a release on https://github.com/YTZCooper-jason/YTZStrap/releases/new tagged **`v1.7`**
-   and attach **`YTZStrap-v1.7.Installer.exe`**. The updater accepts any `.exe` asset whose name starts with
-   `YTZStrap`. Write the changes in the release notes, because YTZStrap shows them in the update window.
+3. Create a release on https://github.com/YTZCooper-jason/YTZStrap/releases/new tagged **`v1.8`**
+   and attach **`YTZStrap-v1.8.Installer.exe`**. The updater accepts any `.exe` asset whose name starts with
+   `YTZStrap`. Paste `RELEASE_NOTES.md` as the release description: YTZStrap shows it in the update window.
 
 ## Command-line options
 
@@ -130,7 +134,7 @@ installer.
 | `--portable` | Runs from the exe's folder without the installer. |
 | `--uninstall` | Opens the uninstaller (this is what Apps & features uses). |
 | `--solo` / `--multialt` | Starts in Solo Strap or Multi-Alt Manager mode. |
-| `--no-background-tune` | Never changes running Roblox clients (for automated checks). |
+| `--no-background-tune` | Never changes running Roblox clients and never launches Roblox (for automated checks). |
 | `--layout-audit=<folder>` | Screenshots and checks every page, writes a report and exits. |
 
 ## License and credit

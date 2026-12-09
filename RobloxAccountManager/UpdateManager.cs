@@ -62,6 +62,9 @@ public static class UpdateManager
     private const string DownloadSuffix = ".download";
     private const string PartSuffix = ".part";
     private const string OldSuffix = ".old";
+    public const string StagedExeName = "YTZStrap-update.exe"; // v1.8
+    private const string SwapScriptName = "ytz-swap.ps1";       // v1.8
+    private const string SwapLogName = "update-swap.log";       // v1.8
     private const string StagingFolderName = "Updates";
     private const string StagedManifestName = "staged.json";
 
@@ -395,11 +398,11 @@ public static class UpdateManager
         }
     }
 
-    /// <summary>Step 4: renames the verified download to Updates\YTZStrap-vX.Y.exe and records it in staged.json.</summary>
+    /// <summary>Step 4: renames the verified download to Updates\YTZStrap-update.exe and records it in staged.json.</summary>
     public static StagedUpdate Stage(string verifiedPath, UpdateCheckResult release, string sha256)
     {
         string version = release.LatestVersion ?? "0";
-        string staged = Path.Combine(StagingFolder, ReleaseExeName(version));
+        string staged = Path.Combine(StagingFolder, StagedExeName); // v1.8: one fixed name for the swapper
 
         // Only one staged update at a time.
         foreach (string old in SafeFiles(StagingFolder, "*.exe"))
@@ -465,13 +468,18 @@ public static class UpdateManager
     // =====================================================================
 
     /// <summary>
-    /// Re-checks the staged file's SHA-256, swaps it in for the running exe and starts it. The
-    /// caller must close the app right after this returns true (the new process waits for it).
+    /// v1.8: safe post-exit swap. The running YTZStrap.exe is never renamed or overwritten while
+    /// it runs (a single-file .NET app still reads its own bundle, and lazily loaded assemblies such
+    /// as System.Text.Encoding.CodePages then fail with FileNotFoundException at shutdown).
+    /// This re-checks the staged Updates\YTZStrap-update.exe against its SHA-256, writes a small
+    /// swapper script next to it and starts it hidden and detached. The swapper waits for this
+    /// process to exit, verifies the SHA-256 again, replaces YTZStrap.exe (keeping YTZStrap.exe.old
+    /// until the new version starts, with a retry loop for files still held by Windows) and starts
+    /// the new version. The caller must close the app right after this returns true.
     /// </summary>
     public static bool LaunchStaged(StagedUpdate update, out string message)
     {
         string exe = ExecutablePath;
-        string old = exe + OldSuffix;
 
         if (string.IsNullOrEmpty(update.Sha256))
         {
@@ -498,51 +506,116 @@ public static class UpdateManager
             return false;
         }
 
-        try
+        if (!CanWriteNextTo(exe))
         {
-            TryDelete(old);
-            MoveWithRetry(exe, old);
-        }
-        catch (Exception ex)
-        {
-            message = "Could not replace " + Path.GetFileName(exe) + " (" + ex.Message + "). " +
-                      "If it is in a protected folder such as Program Files, install YTZStrap to your user folder instead.";
+            message = "Cannot replace " + Path.GetFileName(exe) + " in its folder. If it is in a protected folder such as Program Files, " +
+                      "install " + AppBrand.Name + " to your user folder instead.";
             return false;
         }
 
         try
         {
-            MoveWithRetry(update.FilePath, exe);
-        }
-        catch (Exception ex)
-        {
-            // Put the running exe back under its name; the staged file stays for another try.
-            try { File.Move(old, exe); } catch { /* the .old copy is still there */ }
-            message = "Could not put the new version in place: " + ex.Message;
-            return false;
-        }
+            string script = Path.Combine(StagingFolder, SwapScriptName);
+            File.WriteAllText(script, BuildSwapScript(exe, update.FilePath, update.Sha256, Environment.ProcessId), new UTF8Encoding(true));
 
-        TryDelete(Path.Combine(StagingFolder, StagedManifestName));
-
-        try
-        {
-            Process.Start(new ProcessStartInfo
+            string powershell = Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe");
+            var start = new ProcessStartInfo
             {
-                FileName = exe,
-                Arguments = UpdatedFromArgument + Environment.ProcessId,
-                WorkingDirectory = Path.GetDirectoryName(exe) ?? AppContext.BaseDirectory,
-                UseShellExecute = false
-            })?.Dispose();
+                FileName = File.Exists(powershell) ? powershell : "powershell.exe",
+                WorkingDirectory = StagingFolder,
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                WindowStyle = ProcessWindowStyle.Hidden
+            };
+            foreach (string arg in new[] { "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", script })
+            {
+                start.ArgumentList.Add(arg);
+            }
+
+            using Process? swapper = Process.Start(start);
+            if (swapper == null) throw new InvalidOperationException("the update helper did not start");
         }
         catch (Exception ex)
         {
-            message = "The update is in place but could not be started (" + ex.Message + "). Start " + AppBrand.Name + " again.";
-            return true; // The swap happened: the old process should still exit.
+            message = "Could not start the update helper (" + ex.Message + "). The update stays staged: try again.";
+            return false;
         }
 
         InstallManager.RefreshUninstallEntry();
-        message = "Starting " + AppBrand.Name + " v" + update.Version + "...";
+        message = "Closing " + AppBrand.Name + " to install v" + update.Version + "; it starts again in a moment...";
         return true;
+    }
+
+    private static bool CanWriteNextTo(string exe)
+    {
+        try
+        {
+            string folder = Path.GetDirectoryName(exe) ?? AppContext.BaseDirectory;
+            string probe = Path.Combine(folder, ".ytz-write-test-" + Environment.ProcessId);
+            File.WriteAllText(probe, string.Empty);
+            File.Delete(probe);
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// The swapper: plain PowerShell, disk operations only. It logs (no paths) to
+    /// Updates\update-swap.log and always ends by starting YTZStrap.exe: the new version after a
+    /// successful swap, otherwise the version that was already there.
+    /// </summary>
+    private static string BuildSwapScript(string exe, string staged, string sha256, int pid)
+    {
+        static string Q(string value) => "'" + value.Replace("'", "''") + "'";
+
+        return
+            "# " + AppBrand.Name + " update helper (written by " + AppBrand.Name + "; deletes itself when done).\r\n" +
+            "$ErrorActionPreference = 'Stop'\r\n" +
+            "$oldPid = " + pid + "\r\n" +
+            "$exe = " + Q(exe) + "\r\n" +
+            "$new = " + Q(staged) + "\r\n" +
+            "$backup = $exe + '" + OldSuffix + "'\r\n" +
+            "$sha = " + Q(sha256.ToLowerInvariant()) + "\r\n" +
+            "$folder = Split-Path -LiteralPath $new\r\n" +
+            "$log = Join-Path $folder '" + SwapLogName + "'\r\n" +
+            "$manifest = Join-Path $folder '" + StagedManifestName + "'\r\n" +
+            "function Write-SwapLog([string]$m) { try { Add-Content -LiteralPath $log -Value ((Get-Date -Format 's') + '  ' + $m) } catch { } }\r\n" +
+            "\r\n" +
+            "# 1. Wait for the running version to exit (up to 2 minutes).\r\n" +
+            "try { $p = Get-Process -Id $oldPid -ErrorAction Stop; if (-not $p.WaitForExit(120000)) { Write-SwapLog 'The previous version did not exit within 2 minutes; the update stays staged.'; exit 1 } } catch { }\r\n" +
+            "Start-Sleep -Milliseconds 400\r\n" +
+            "\r\n" +
+            "# 2. Verify, then replace (File.Replace keeps the previous exe as the .old backup).\r\n" +
+            "$ok = $false\r\n" +
+            "try {\r\n" +
+            "    $actual = (Get-FileHash -LiteralPath $new -Algorithm SHA256).Hash.ToLowerInvariant()\r\n" +
+            "    if ($actual -ne $sha) { Write-SwapLog 'SHA-256 mismatch: the staged update was not installed.' }\r\n" +
+            "    else {\r\n" +
+            "        for ($i = 1; $i -le 40 -and -not $ok; $i++) {\r\n" +
+            "            try {\r\n" +
+            "                if (Test-Path -LiteralPath $exe) {\r\n" +
+            "                    if (Test-Path -LiteralPath $backup) { Remove-Item -LiteralPath $backup -Force }\r\n" +
+            "                    [System.IO.File]::Replace($new, $exe, $backup, $true)\r\n" +
+            "                } else {\r\n" +
+            "                    Move-Item -LiteralPath $new -Destination $exe -Force\r\n" +
+            "                }\r\n" +
+            "                $ok = $true\r\n" +
+            "            } catch {\r\n" +
+            "                if (-not (Test-Path -LiteralPath $exe) -and (Test-Path -LiteralPath $backup)) { try { Move-Item -LiteralPath $backup -Destination $exe -Force } catch { } }\r\n" +
+            "                Start-Sleep -Milliseconds 250\r\n" +
+            "            }\r\n" +
+            "        }\r\n" +
+            "        if ($ok) { Remove-Item -LiteralPath $manifest -Force -ErrorAction SilentlyContinue; Write-SwapLog 'Update installed.' }\r\n" +
+            "        else { Write-SwapLog 'The program file stayed locked for 10 seconds; the previous version was kept and the update stays staged.' }\r\n" +
+            "    }\r\n" +
+            "} catch { Write-SwapLog ('Update helper error: ' + $_.Exception.GetType().Name) }\r\n" +
+            "\r\n" +
+            "# 3. Start YTZStrap again (the new version when the swap worked).\r\n" +
+            "try { if (Test-Path -LiteralPath $exe) { Start-Process -FilePath $exe -ArgumentList ('" + UpdatedFromArgument + "' + $oldPid) -WorkingDirectory (Split-Path -LiteralPath $exe) } } catch { Write-SwapLog 'Could not start the program again.' }\r\n" +
+            "Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue\r\n";
     }
 
     /// <summary>Deletes the staged update (a "Skip" or a failed re-check).</summary>

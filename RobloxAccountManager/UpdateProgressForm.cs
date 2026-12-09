@@ -103,16 +103,20 @@ public sealed class UpdateProgressForm : StrapDialogBase
             0, 0, 600, 20, StrapFonts.BodySemibold, StrapPalette.Text);
 
         var notesFrame = new Panel { Location = new Point(0, 26), Size = new Size(600, 300), BackColor = StrapPalette.Border, Padding = new Padding(1) };
-        var notes = new RichTextBox
+        // v1.8: a plain TextBox, not a RichTextBox. Destroying a RichTextBox streams its RTF out,
+        // which lazy-loads System.Text.Encoding.CodePages: after a self-update has swapped the
+        // single-file exe, that load failed with FileNotFoundException at shutdown.
+        var notes = new TextBox
         {
             Dock = DockStyle.Fill,
             BorderStyle = BorderStyle.None,
+            Multiline = true,
             ReadOnly = true,
+            WordWrap = true,
             BackColor = StrapPalette.Input,
             ForeColor = StrapPalette.Text,
             Font = StrapFonts.Body,
-            DetectUrls = false,
-            ScrollBars = RichTextBoxScrollBars.Vertical,
+            ScrollBars = ScrollBars.Vertical,
             TabStop = false
         };
         var notesInner = new Panel { Dock = DockStyle.Fill, BackColor = StrapPalette.Input, Padding = new Padding(10, 8, 6, 8) };
@@ -264,7 +268,7 @@ public sealed class UpdateProgressForm : StrapDialogBase
         _readyInfo.Text =
             "Verified  ·  SHA-256 " + sha + "  ·  " + FormatMb(staged.Size) + "\n" +
             "Staged as " + folder + "\\" + Path.GetFileName(staged.FilePath) + " next to " + Path.GetFileName(UpdateManager.ExecutablePath) + "\n\n" +
-            "Launch Now replaces " + Path.GetFileName(UpdateManager.ExecutablePath) + " with v" + staged.Version + " and restarts " + AppBrand.Name +
+            "Launch Now closes " + AppBrand.Name + ", then replaces " + Path.GetFileName(UpdateManager.ExecutablePath) + " with v" + staged.Version + " and starts it again" +
             ". Accounts, settings, backups, shortcuts and roblox-player: are kept.\n\n" +
             "Close & Launch Later keeps the update staged. Open it again from the banner any time.";
         _readyInfo.AutoEllipsis = false;
@@ -335,7 +339,7 @@ ShowPage(_ready);
             string sha = await Task.Run(() => UpdateManager.Verify(part, _release));
 
             _steps.SetActive(3);
-            _detail.Text = "Staging " + UpdateManager.ReleaseExeName(_version) + "...";
+            _detail.Text = "Staging " + UpdateManager.StagedExeName + " (v" + _version + ")...";
             StagedUpdate staged = await Task.Run(() => UpdateManager.Stage(part, _release, sha));
 
             if (IsDisposed) return;
@@ -494,18 +498,20 @@ ShowPage(_ready);
 
     private static string FormatMb(long bytes) => bytes <= 0 ? "size unknown" : (bytes / 1048576d).ToString("0.0") + " MB";
 
-    /// <summary>GitHub Markdown, simplified for a RichTextBox: headings, bullets, bold, code and links as text.</summary>
-    private static void RenderReleaseNotes(RichTextBox box, string? markdown)
+    /// <summary>
+    /// GitHub Markdown, simplified to plain text for a TextBox: headings in capitals with an
+    /// underline, bullets as "•", bold, code and links as text.
+    /// </summary>
+    private static void RenderReleaseNotes(TextBox box, string? markdown)
     {
-        box.Clear();
         if (string.IsNullOrWhiteSpace(markdown))
         {
-            box.SelectionColor = StrapPalette.Muted;
-            box.AppendText("(This release has no notes.)");
+            box.ForeColor = StrapPalette.Muted;
+            box.Text = "(This release has no notes.)";
             return;
         }
 
-        using var heading = new Font(StrapFonts.CardTitle, FontStyle.Bold);
+        var text = new System.Text.StringBuilder();
         bool previousBlank = true;
 
         foreach (string raw in markdown.Replace("\r\n", "\n").Split('\n'))
@@ -514,7 +520,7 @@ ShowPage(_ready);
 
             if (line.Trim().Length == 0 || Regex.IsMatch(line.Trim(), @"^(-{3,}|\*{3,}|_{3,})$"))
             {
-                if (!previousBlank) box.AppendText("\n");
+                if (!previousBlank) text.Append("\r\n");
                 previousBlank = true;
                 continue;
             }
@@ -523,24 +529,22 @@ ShowPage(_ready);
             Match h = Regex.Match(line, @"^\s{0,3}(#{1,6})\s+(.*)$");
             if (h.Success)
             {
-                box.SelectionFont = heading;
-                box.SelectionColor = Gold;
-                box.AppendText(Inline(h.Groups[2].Value) + "\n");
+                string title = Inline(h.Groups[2].Value);
+                text.Append(title).Append("\r\n").Append(new string(h.Groups[1].Value.Length <= 2 ? '═' : '─', Math.Clamp(title.Length, 3, 60))).Append("\r\n");
                 continue;
             }
 
             Match bullet = Regex.Match(line, @"^(\s*)[-*+]\s+(.*)$");
-            string text = bullet.Success
+            string body = bullet.Success
                 ? new string(' ', Math.Min(8, bullet.Groups[1].Value.Length * 2)) + "  •  " + Inline(bullet.Groups[2].Value)
                 : Inline(line.TrimStart('>', ' '));
 
-            box.SelectionFont = StrapFonts.Body;
-            box.SelectionColor = StrapPalette.Text;
-            box.AppendText(text + "\n");
+            text.Append(body).Append("\r\n");
         }
 
+        box.Text = text.ToString().TrimEnd();
         box.SelectionStart = 0;
-        box.ScrollToCaret();
+        box.SelectionLength = 0;
     }
 
     private static string Inline(string text)

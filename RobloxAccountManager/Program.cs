@@ -36,6 +36,11 @@ internal static class Program
     [STAThread]
     static int Main(string[] args)
     {
+        // v1.8: load System.Text.Encoding.CodePages now, while the exe on disk is this version.
+        // WinForms otherwise loads it lazily (RichTextBox.StreamOut at handle destruction), which
+        // failed with FileNotFoundException once a self-update had replaced the single-file exe.
+        System.Text.Encoding.RegisterProvider(System.Text.CodePagesEncodingProvider.Instance);
+        _ = System.Text.Encoding.GetEncoding(1252);
         // Before any MessageBox, so the dialog gets visual styles and the DPI settings.
         ApplicationConfiguration.Initialize();
 

@@ -1,4 +1,4 @@
-﻿using System.Diagnostics;
+using System.Diagnostics;
 using System.Globalization;
 
 namespace RobloxAccountManager;
@@ -550,6 +550,12 @@ public partial class Form1
     /// </summary>
     private void StartStrapDefaultClient()
     {
+        if (LiveClientGuard.BackgroundTuneDisabled)
+        {
+            lblStatus.Text = LiveClientGuard.LaunchBlockedNote; // v1.8
+            return;
+        }
+
         try
         {
             InputCoordinator.NotifyClientLaunching(10);

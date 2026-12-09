@@ -256,6 +256,17 @@ public abstract class StrapControlBase : Control
 
     protected float Scale1 => DeviceDpi / 96f;
 
+    /// <summary>
+    /// v1.8: keyboard focus on click, but only inside the already active window. Focus() calls
+    /// SetFocus, which activates (and brings forward) an inactive top-level window, so a
+    /// segmented sub-tab, button or slider never pulls YTZStrap in front of another window.
+    /// </summary>
+    protected void FocusIfWindowActive()
+    {
+        Form? form = FindForm();
+        if (form != null && Form.ActiveForm == form && CanFocus) Focus();
+    }
+
     protected int S(float value) => (int)Math.Round(value * Scale1);
 
     protected Color ParentBack => Parent?.BackColor ?? StrapPalette.Base;
@@ -421,7 +432,7 @@ public sealed class StrapButton : StrapControlBase
 
     protected override void OnMouseDown(MouseEventArgs e)
     {
-        if (e.Button == MouseButtons.Left) { _pressed = true; Focus(); Invalidate(); }
+        if (e.Button == MouseButtons.Left) { _pressed = true; FocusIfWindowActive(); Invalidate(); }
         base.OnMouseDown(e);
     }
 
@@ -1014,7 +1025,7 @@ public sealed class StrapSegmented : StrapControlBase
     {
         if (e.Button == MouseButtons.Left && Enabled)
         {
-            Focus();
+            FocusIfWindowActive();
             int hit = HitTest(e.Location);
             if (hit >= 0) SelectedIndex = hit;
         }
@@ -1558,7 +1569,7 @@ public sealed class StrapSlider : StrapControlBase
 
     protected override void OnMouseDown(MouseEventArgs e)
     {
-        Focus();
+        FocusIfWindowActive();
         if (e.Button == MouseButtons.Left) { _drag = true; SetFromX(e.X); }
         base.OnMouseDown(e);
     }

@@ -74,6 +74,12 @@ public sealed class HudOverlayForm : Form
     protected override void OnShown(EventArgs e)
     {
         base.OnShown(e);
+
+        // v1.8: the topmost z-order is set once, here (WS_EX_TOPMOST from CreateParams keeps it).
+        // Re-asserting HWND_TOPMOST on every refresh made DWM recompose over a borderless Roblox
+        // window each second (black flicker / a stalled cursor on Alt+Tab).
+        if (IsHandleCreated) SetWindowPos(Handle, HwndTopmost, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+
         RefreshNow();
         _timer.Start();
     }
@@ -99,8 +105,16 @@ public sealed class HudOverlayForm : Form
         }
 
         Place();
-        Invalidate();
+
+        // v1.8: repaint only when something shown changed (the uptime changes once a second in a game).
+        if (!Equals(_data, _painted))
+        {
+            _painted = _data;
+            Invalidate();
+        }
     }
+
+    private HudSnapshot? _painted;
 
     private float Scale96 => DeviceDpi / 96f;
 
@@ -131,10 +145,10 @@ public sealed class HudOverlayForm : Form
             using GraphicsPath path = StrapUi.RoundedRect(new RectangleF(0, 0, size.Width, size.Height), 10 * s);
             Region?.Dispose();
             Region = new Region(path);
+            _painted = null; // new size: paint again
         }
 
-        // Stay above a Roblox window that was brought to the front.
-        if (IsHandleCreated) SetWindowPos(Handle, HwndTopmost, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        // v1.8: no periodic z-order changes (see OnShown).
     }
 
     protected override void OnPaint(PaintEventArgs e)

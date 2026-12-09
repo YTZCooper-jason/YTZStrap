@@ -59,15 +59,15 @@
     <Authors>YTZ / Cooper_jason</Authors>
     <Copyright>Copyright (C) 2026 YTZ / Cooper_jason. Built by YTZ / Cooper_jason. Licensed under GPL-3.0.</Copyright>
     <PackageLicenseExpression>GPL-3.0-only</PackageLicenseExpression>
-    <Version>1.7.0.0</Version>
-    <AssemblyVersion>1.7.0.0</AssemblyVersion>
-    <FileVersion>1.7.0.0</FileVersion>
-    <InformationalVersion>1.7</InformationalVersion>
+    <Version>1.8.0.0</Version>
+    <AssemblyVersion>1.8.0.0</AssemblyVersion>
+    <FileVersion>1.8.0.0</FileVersion>
+    <InformationalVersion>1.8</InformationalVersion>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
   </PropertyGroup>
 
-  <!-- v1.4-v1.7: every single-file publish is copied, named after the version
-       (YTZStrap-v1.7.Installer.exe, the name to attach to the GitHub release; run once, it offers
+  <!-- v1.4-v1.8: every single-file publish is copied, named after the version
+       (YTZStrap-v1.8.Installer.exe, the name to attach to the GitHub release; run once, it offers
        to install to %LocalAppData%\YTZStrap\YTZStrap.exe), to the release folders on
        the Desktop and the OneDrive Desktop. Older YTZStrap*.exe files in those folders
        (including the unversioned YTZStrap.exe that "publish -o <folder>" leaves there, and
@@ -89,13 +89,75 @@
     <Error Condition="!Exists('$(YtzPublishedExe)')" Text="YTZStrap: $(YtzPublishedExe) was not found, nothing to export." />
     <MakeDir Directories="@(YtzExportDir->'%(FullPath)')" />
     <Copy SourceFiles="$(YtzPublishedExe)" DestinationFiles="%(YtzExportDir.FullPath)\$(YtzReleaseExeName)" SkipUnchangedFiles="false" Retries="3" RetryDelayMilliseconds="500" />
+
+    <!-- v1.8: RELEASE_NOTES.md next to the exe in every release folder (replaced each publish):
+         version header, the changes from RELEASE_CHANGES.md, the file name, size and SHA-256, and
+         installation instructions. Ready to paste into the GitHub release. Written before the
+         clean-up below, which removes the published YTZStrap.exe when -o is a release folder. -->
+    <GetFileHash Files="$(YtzPublishedExe)" Algorithm="SHA256" HashEncoding="hex">
+      <Output TaskParameter="Hash" PropertyName="YtzReleaseSha256" />
+    </GetFileHash>
+    <YtzWriteReleaseNotes Destinations="@(YtzExportDir->'%(FullPath)\RELEASE_NOTES.md')"
+                          ChangesFile="$(MSBuildProjectDirectory)\RELEASE_CHANGES.md"
+                          ProductName="$(TargetName)"
+                          Version="$(InformationalVersion)"
+                          ExeName="$(YtzReleaseExeName)"
+                          ExePath="$(YtzPublishedExe)"
+                          Sha256="$(YtzReleaseSha256)" />
+
     <ItemGroup>
       <YtzOldReleaseExe Include="%(YtzExportDir.FullPath)\$(TargetName)*.exe" Exclude="%(YtzExportDir.FullPath)\$(YtzReleaseExeName)" />
     </ItemGroup>
     <Delete Files="@(YtzOldReleaseExe)" />
     <Message Importance="high" Text="YTZStrap: removed older release exe %(YtzOldReleaseExe.Identity)" Condition="'@(YtzOldReleaseExe)' != ''" />
-    <Message Importance="high" Text="YTZStrap: exported $(YtzReleaseExeName) to %(YtzExportDir.FullPath)" />
+    <Message Importance="high" Text="YTZStrap: exported $(YtzReleaseExeName) and RELEASE_NOTES.md to %(YtzExportDir.FullPath)" />
   </Target>
+
+  <UsingTask TaskName="YtzWriteReleaseNotes" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)\Microsoft.Build.Tasks.Core.dll">
+    <ParameterGroup>
+      <Destinations ParameterType="Microsoft.Build.Framework.ITaskItem[]" Required="true" />
+      <ChangesFile ParameterType="System.String" Required="true" />
+      <ProductName ParameterType="System.String" Required="true" />
+      <Version ParameterType="System.String" Required="true" />
+      <ExeName ParameterType="System.String" Required="true" />
+      <ExePath ParameterType="System.String" Required="true" />
+      <Sha256 ParameterType="System.String" Required="true" />
+    </ParameterGroup>
+    <Task>
+      <Using Namespace="System" />
+      <Using Namespace="System.IO" />
+      <Using Namespace="System.Text" />
+      <Code Type="Fragment" Language="cs"><![CDATA[
+        string changes = File.Exists(ChangesFile) ? File.ReadAllText(ChangesFile).Trim() : "## What's new\n\n- Bug fixes and improvements.";
+        double mb = new FileInfo(ExePath).Length / 1048576.0;
+        string nl = "\r\n";
+        var md = new StringBuilder();
+        md.Append("# ").Append(ProductName).Append(" v").Append(Version).Append(nl).Append(nl);
+        md.Append("**Built by YTZ / Cooper_jason** - Roblox multi-account launcher, FastFlag engine and bootstrapper. Free software under GPL-3.0.").Append(nl).Append(nl);
+        md.Append(changes.Replace("\r\n", "\n").Replace("\n", nl)).Append(nl).Append(nl);
+        md.Append("## Download").Append(nl).Append(nl);
+        md.Append("| File | Size | SHA-256 |").Append(nl);
+        md.Append("|---|---|---|").Append(nl);
+        md.Append("| `").Append(ExeName).Append("` | ").Append(mb.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)).Append(" MB | `").Append(Sha256.ToLowerInvariant()).Append("` |").Append(nl).Append(nl);
+        md.Append("## Installation").Append(nl).Append(nl);
+        md.Append("**New install**").Append(nl).Append(nl);
+        md.Append("1. Download `").Append(ExeName).Append("` from the assets below.").Append(nl);
+        md.Append("2. Run it. Choose **Install** (to `%LocalAppData%\\").Append(ProductName).Append("`, with Start menu and desktop shortcuts and an Apps & features entry) or **Run Portable**.").Append(nl);
+        md.Append("3. If Windows SmartScreen appears, choose **More info** > **Run anyway** (the build is not code-signed).").Append(nl).Append(nl);
+        md.Append("**Updating**").Append(nl).Append(nl);
+        md.Append("- In ").Append(ProductName).Append(", open **About > Updates & Install** and press **Check for Updates**, then **Update Now**. The download is checked against its SHA-256 and installed after ").Append(ProductName).Append(" closes. Accounts, settings and backups are kept.").Append(nl).Append(nl);
+        md.Append("**Uninstalling**").Append(nl).Append(nl);
+        md.Append("- **About > Updates & Install > Uninstall**, or Windows **Apps & features**. Roblox is restored to vanilla first.").Append(nl).Append(nl);
+        md.Append("**Requirements:** Windows 10 or 11 (64-bit). Nothing else to install: the .NET runtime is included.").Append(nl);
+        foreach (var item in Destinations)
+        {
+            string path = item.ItemSpec;
+            Directory.CreateDirectory(Path.GetDirectoryName(path));
+            File.WriteAllText(path, md.ToString(), new UTF8Encoding(false));
+        }
+      ]]></Code>
+    </Task>
+  </UsingTask>
 
   <ItemGroup>
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4370.26" />

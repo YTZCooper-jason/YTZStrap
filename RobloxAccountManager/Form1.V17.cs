@@ -66,7 +66,11 @@ public partial class Form1
         {
             if (form.IsDisposed) continue;
             InvalidateYtzEmblems(form);
-            if (form is HudOverlayForm hud) hud.RefreshNow();
+            if (form is HudOverlayForm hud)
+            {
+                hud.RefreshNow();
+                hud.Invalidate(); // the accent changed even if the HUD data did not
+            }
         }
 
         _ytzBrander?.SetAccent(StrapPalette.Accent);
