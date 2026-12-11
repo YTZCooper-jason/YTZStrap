@@ -190,8 +190,8 @@ public sealed class FlagWatchdogEngine : IDisposable
     /// </summary>
     private static readonly (string Prefix, string Category, string Reason)[] KnownIgnoredFlags =
     {
-        ("DFIntTaskSchedulerTargetFps", "FPS", "not allowlisted: use the Native FPS cap (Roblox's own Maximum Frame Rate)"),
-        ("FFlagTaskSchedulerLimitTargetFps", "FPS", "not allowlisted: use the Native FPS cap"),
+        ("DFIntTaskSchedulerTargetFps", "FPS", "retired in v2.7 and never written: the FPS cap uses Roblox's own Maximum Frame Rate"),
+        ("FFlagTaskSchedulerLimitTargetFps", "FPS", "retired in v2.7 and never written: the FPS cap uses Roblox's own Maximum Frame Rate"),
         ("FFlagDebugDisableTelemetry", "Telemetry", "not allowlisted: telemetry flags are ignored by Roblox"),
         ("FFlagDebugForceFutureIsBright", "Lighting", "not allowlisted: lighting technology cannot be forced"),
         ("DFFlagDebugRenderForceTechnology", "Lighting", "not allowlisted: lighting technology cannot be forced")
@@ -594,6 +594,8 @@ public sealed class FlagWatchdogEngine : IDisposable
             {
                 profile.FpsCap = Math.Clamp(fps, MinFps, MaxFps);
             }
+
+            RetireFpsFlags(profile.Flags); // v2.7: the cap is kept, the flag is not.
         }
 
         SaveProfiles();
@@ -601,7 +603,27 @@ public sealed class FlagWatchdogEngine : IDisposable
         return true;
     }
 
-    /// <summary>Sets the FPS cap of a profile (also its DFIntTaskSchedulerTargetFps flag).</summary>
+    /// <summary>
+    /// v2.7: the FastFlag FPS unlocker is retired. DFIntTaskSchedulerTargetFps and
+    /// FFlagTaskSchedulerLimitTargetFps are no longer stored or written: Roblox does not honor them
+    /// reliably and they cannot be measured. The FPS cap is applied only through Roblox's own
+    /// Maximum Frame Rate setting (FramerateCap in GlobalBasicSettings_13.xml).
+    /// </summary>
+    public static readonly IReadOnlyList<string> RetiredFpsFlags = new[] { FpsFlagName, "FFlagTaskSchedulerLimitTargetFps" };
+
+    /// <summary>v2.7: removes the retired FPS flags from a profile's flags. True when any was removed.</summary>
+    public static bool RetireFpsFlags(JsonObject flags)
+    {
+        bool removed = false;
+        foreach (string name in RetiredFpsFlags)
+        {
+            removed |= flags.Remove(name);
+        }
+
+        return removed;
+    }
+
+    /// <summary>Sets the FPS cap of a profile (v2.7: applied as Roblox's native Maximum Frame Rate only).</summary>
     public void SetFpsCap(FlagProfileKind kind, int fps)
     {
         int clamped = Math.Clamp(fps, MinFps, MaxFps);
@@ -609,14 +631,13 @@ public sealed class FlagWatchdogEngine : IDisposable
         lock (_profileLock)
         {
             FlagProfile profile = _profiles[kind];
-            if (profile.FpsCap == clamped &&
-                TryReadInt(profile.Flags[FpsFlagName], out int current) && current == clamped)
+            bool hadFlag = RetireFpsFlags(profile.Flags);
+            if (profile.FpsCap == clamped && !hadFlag)
             {
                 return;
             }
 
             profile.FpsCap = clamped;
-            profile.Flags[FpsFlagName] = clamped;
         }
 
         SaveProfiles();
@@ -625,7 +646,8 @@ public sealed class FlagWatchdogEngine : IDisposable
 
     // ---------- Phase 9: Render & FPS Quick-Tuner ----------
 
-    public static readonly int[] QuickFpsChoices = { 60, 120, 144, 240, 360, 999 };
+    /// <summary>v2.7: Roblox's own Maximum Frame Rate values only (the 360 / 999 unlocker choices are retired).</summary>
+    public static readonly int[] QuickFpsChoices = { 60, 75, 120, 144, 165, 240 };
     public static readonly string[] GraphicsApiChoices = { "Auto", "Direct3D 11", "Vulkan", "OpenGL" };
     public static readonly string[] LightingChoices = { "Default", "Voxel", "ShadowMap", "Future" };
     public static readonly string[] TextureChoices = { "Auto", "Potato (0)", "Balanced (2)", "Ultra (3)" };
@@ -690,7 +712,7 @@ public sealed class FlagWatchdogEngine : IDisposable
 
             int fps = Math.Clamp(settings.Fps, MinFps, MaxFps);
             profile.FpsCap = fps;
-            f[FpsFlagName] = fps;
+            RetireFpsFlags(f); // v2.7: native Maximum Frame Rate only.
 
             foreach (string flag in GraphicsApiFlags) f.Remove(flag);
             int api = Array.IndexOf(GraphicsApiChoices, settings.GraphicsApi);
@@ -989,6 +1011,13 @@ public sealed class FlagWatchdogEngine : IDisposable
                         ValidateFlagsJson(flags.ToJsonString(), out JsonObject? clean, out _, out _) &&
                         clean != null)
                     {
+                        // v2.7 migration: an older profile's FPS flag becomes its cap, then goes.
+                        if (stored["FpsCap"] == null && TryReadInt(clean[FpsFlagName], out int legacyFps))
+                        {
+                            profile.FpsCap = Math.Clamp(legacyFps, MinFps, MaxFps);
+                        }
+
+                        RetireFpsFlags(clean);
                         profile.Flags = clean;
                     }
                 }
@@ -1015,9 +1044,7 @@ public sealed class FlagWatchdogEngine : IDisposable
                 FpsCap = 240,
                 Flags = new JsonObject
                 {
-                    // FPS (legacy flag, not on the allowlist: the native FramerateCap does the job).
-                    [FpsFlagName] = 240,
-
+                    // v2.7: no FPS flag; FpsCap is applied as Roblox's native Maximum Frame Rate.
                     // Clean rendering defaults (allowlisted).
                     ["FFlagDebugGraphicsPreferD3D11"] = true,
                     ["FFlagHandleAltEnterFullscreenManually"] = false,
@@ -1042,8 +1069,6 @@ public sealed class FlagWatchdogEngine : IDisposable
             FpsCap = 24,
             Flags = new JsonObject
             {
-                [FpsFlagName] = 24,
-
                 // Minimal rendering (the same allowlisted set as the Settings tab's Potato mode).
                 ["DFFlagTextureQualityOverrideEnabled"] = true,
                 ["DFIntTextureQualityOverride"] = 0,
@@ -1640,6 +1665,9 @@ public sealed class FlagWatchdogEngine : IDisposable
 
         foreach (KeyValuePair<string, JsonNode?> pair in profile.Flags)
         {
+            // v2.7: the retired FPS unlocker flags are never written (a pack overlay may carry them).
+            if (RetiredFpsFlags.Contains(pair.Key, StringComparer.OrdinalIgnoreCase)) continue;
+
             if (strict && !RobloxAllowlist.Contains(pair.Key))
             {
                 skipped++;

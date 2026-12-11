@@ -34,6 +34,11 @@ public sealed class LivePingMonitor : IDisposable
     private int _running;
     private bool _disposed;
 
+    /// <summary>v2.7: readings kept for Latency Analysis (the last 5 minutes at one per 5 s).</summary>
+    public const int RecentCapacity = 60;
+
+    private readonly Queue<PingReading> _recent = new();
+
     public LivePingMonitor()
     {
         _timer = new System.Threading.Timer(_ => _ = MeasureAsync(), null, Timeout.Infinite, Timeout.Infinite);
@@ -50,6 +55,7 @@ public sealed class LivePingMonitor : IDisposable
             if (Nullable.Equals(next, _target)) return;
             _target = next;
             _latest = null;
+            _recent.Clear(); // v2.7: a new server starts a new series.
         }
 
         _timer.Change(next == null ? Timeout.Infinite : 0, next == null ? Timeout.Infinite : (int)Interval.TotalMilliseconds);
@@ -59,6 +65,12 @@ public sealed class LivePingMonitor : IDisposable
     public PingReading? Latest
     {
         get { lock (_lock) return _latest; }
+    }
+
+    /// <summary>v2.7: the recent readings for the current server, oldest first (filtered ones included, as losses).</summary>
+    public IReadOnlyList<PingReading> Recent
+    {
+        get { lock (_lock) return _recent.ToList(); }
     }
 
     private async Task MeasureAsync()
@@ -73,7 +85,12 @@ public sealed class LivePingMonitor : IDisposable
             PingReading reading = await MeasureOnceAsync(target.Value.Ip, target.Value.Port).ConfigureAwait(false);
             lock (_lock)
             {
-                if (Nullable.Equals(_target, target)) _latest = reading;
+                if (Nullable.Equals(_target, target))
+                {
+                    _latest = reading;
+                    _recent.Enqueue(reading);
+                    while (_recent.Count > RecentCapacity) _recent.Dequeue();
+                }
             }
         }
         catch

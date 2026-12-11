@@ -1,40 +1,39 @@
-## What's new in v2.6
+## What's new in v2.7
 
-v2.6 is a quality release: it improves what is already in YTZStrap instead of adding major new systems.
+v2.7 turns YTZStrap from a Windows Optimization Suite into a **Windows + Gaming Performance Suite**. Every optimization can be measured, validated and undone, and nothing in Roblox is read, patched, injected or changed.
 
-### History: Day, Week and Month
-- A new **History** page in **Health & Diagnostics**, in both Solo Strap and Multi-Alt.
-- Pick **Day**, **Week** or **Month** to see:
-  - the average, best and worst score, the change over the period, and the number of score points;
-  - a health score graph with the Excellent / Good / Needs Attention lines;
-  - repairs in the period (succeeded, failed, by Auto Heal, most repaired issue), and repair activity per hour or per day.
-- Built only from what YTZStrap already stores on this PC: the live last hour, saved snapshots, maintenance runs and the repair history. No new storage, and nothing is uploaded.
-- **Where This Comes From** shows how many points each source gave, and **Save Snapshot Now** adds today's score.
+### Windows & Gaming
+- The **Windows Optimization** section is now **Windows & Gaming**, with three pages: **Windows Optimization**, **Gaming Performance** and **GPU & Profiles**. It works in both Solo Strap and Multi-Alt.
 
-### Clearer recommendations
-- Each recommendation now says **how many score points its issue costs**, and whether the issue keeps coming back.
-- Severity follows the issue's own health level and goes **up one step when an issue keeps recurring**. Wi-Fi alone stays informational, because it is your choice.
-- Recommendations are **grouped by area** (Overall, System, Network, YTZStrap, Repairs) and ordered by severity, then by impact.
-- The tooltips and the diagnostic package show the area, severity and impact of each one.
+### Gaming Performance
+- **Gaming Performance Score** (0-100, the same bands as the Health Score), based on the power plan, Game Mode, hardware-accelerated GPU scheduling (HAGS), driver age, the GPU profile, Roblox's graphics preference, windowed game optimizations, free memory, background CPU load and latency quality.
+- **Gaming Readiness Score**: whether the PC is ready to play right now (memory, background load, network, Roblox installed, driver and restore capability).
+- **FPS Stability Analysis**: the system factors that cause frame-time spikes (CPU load swings, memory pressure, a power-saving plan, a coarse timer, background capture). YTZStrap never reads Roblox's frames.
+- **Latency Analysis**: average ping, jitter, packet loss, a stability score, connection quality and region quality, from the existing 5-second live ping.
+- **Score History** for the last hour. Saved snapshots now also keep the Gaming Performance and Readiness scores.
+- **Recommendations** for Game Mode off, HAGS off, a power plan mismatch, an outdated driver, an unoptimized GPU profile, memory pressure, background load and an unstable connection. Each one shows its severity, what it affects and its expected gain in points.
 
-### Performance
-- **Lighter health checks.** Each check now reads the network adapter once instead of three times. A typical refresh went from about 65 ms to about 41 ms.
-- **Fewer background checks.** While no health page is open, the slower checks (power plan, theme, isolated client) run every 5 minutes instead of every minute, so the once-a-minute health check starts powercfg 12 times an hour instead of 60.
-- **Snapshots are read once.** The Maintenance and History pages no longer re-read every snapshot file on each refresh: listing 30 snapshots went from about 50 ms to under 1 ms, and a diagnostic package builds about 10x faster.
-- **Steadier grids.** The Repair Wizard and Maintenance grids only rebuild when their rows actually change, so scrolling, selection and tooltips stay put between refreshes.
+### GPU Detection
+- Detects **NVIDIA, AMD and Intel** GPUs and shows the model, the driver version (with NVIDIA's own numbering), the driver's age, dedicated and shared VRAM, and Roblox's Windows graphics preference.
+- Read only, using DXGI and the driver registry. No extra components are installed.
 
-### Reliability
-- **Damaged files are kept.** A damaged settings file or repair history is no longer silently overwritten. A copy is kept as `.damaged`, and a damaged settings file is reported in the status bar.
-- **Settings are checked on load.** Empty values come back as their defaults. The maintenance schedule, tasks, last run and log are made valid.
-- **Repair history is cleaned on load.** Entries without a time or dated in the future are dropped, and the newest 200 are kept in order.
-- **Snapshots are safer.** They are written to a temporary file first, so a crash never leaves half a file. Hand-edited snapshots with missing parts still load, with their score and band made consistent.
+### Gaming Performance Profiles
+- **Balanced**, **Competitive**, **Maximum Performance**, **Streaming** and **Custom** (you tick the settings).
+- New Windows settings: **Game Mode**, **hardware-accelerated GPU scheduling** and **optimizations for windowed games**, next to the six existing Windows optimizations.
+- Each profile shows what it changes and its expected impact before you apply it.
+- **Applying is backed up and validated.** Your current values are saved first and the backup is checked. Nothing changes unless every value has an exact saved original. Windows asks for Administrator approval once.
+- **Performance Verification**: the score is measured before and after, with a snapshot on each side (for example Before 74, After 91, Improvement +17). Every setting is read back and counted as verified.
+- **Validate** reads the profile back from Windows and checks the backup, without changing anything. **Restore Originals** puts every setting back.
 
-### Accessibility
-- **Visible keyboard focus.** Every button shows a clear focus ring, including the gold buttons, where it used to be invisible. Choice bars show a stronger focus border.
-- **Home / End** jump to the first and last choice on choice bars.
-- **Screen readers** announce buttons, sidebar pages, choice bars (with the selected choice), sliders and graphs correctly.
+### Backup & Restore Health
+- New checks for the **Windows Optimization backup**, the **GPU optimization backup**, the **snapshot store** and the **repair history**. A warning appears when restoring is compromised.
+- **Backups are migrated forward.** An older backup is converted once to the new format, and the original file is kept beside it. A future version never invalidates an earlier backup.
+- **Restore without YTZStrap.** **Export Restore File** saves a standard Windows `.reg` file that puts your original values back with any version of YTZStrap, or none.
+- The diagnostic package now includes `Gaming-Performance.txt` and `Backup-Restore-Health.txt`, scrubbed like the rest.
 
-### Onboarding and polish
-- **New installs** see a short **Welcome** once: where to start, the two modes, faster games, health, customization, help tooltips and privacy.
-- The unused "Strap-managed Roblox updates (coming soon)" setting was removed. Older settings files still load.
-- A shorter Health & Diagnostics subtitle fits beside its five pages, and the recommendation columns are rebalanced so titles fit.
+### FPS unlocker retired
+- The FastFlag FPS unlocker (`DFIntTaskSchedulerTargetFps`) is retired, because Roblox no longer honors it reliably and it cannot be measured. The flag is no longer written, and it is removed from existing profiles. Your FPS cap is kept.
+- The FPS cap now uses only Roblox's own **Maximum Frame Rate** setting: 60, 75, 120, 144, 165 or 240.
+
+### Privacy
+- GPU, driver and latency details hold no user names, paths or IP addresses. The Roblox path in Windows' graphics preference is never shown or stored. Server regions are shown by name only.

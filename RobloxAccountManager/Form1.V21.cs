@@ -59,7 +59,8 @@ public partial class Form1
         btnYtzWinOptRestore.Enabled = false;
         btnYtzWinOptRestore.Click += async (_, _) => await RunYtzWinOptSafelyAsync(RestoreYtzWindowsAsync);
         _strapTips?.SetToolTip(btnYtzWinOptRestore,
-            "Puts all six Windows settings and your power plan back to the exact values saved in StrapData\\" + WindowsOptimizer.BackupFileName + " (Administrator approval).");
+            "Puts every Windows and GPU setting " + AppBrand.Name + " changed (the six here and any Gaming Performance profile) and your power plan back to the exact values saved in StrapData\\" +
+            WindowsOptimizer.BackupFileName + " (Administrator approval). The backup is validated first.");
 
         btnYtzWinOptApply = AddStrapButton(banner, YtzWinOptApplyText, 656, 58, 280);
         btnYtzWinOptApply.Click += async (_, _) => await RunYtzWinOptSafelyAsync(OptimizeYtzWindowsAsync);

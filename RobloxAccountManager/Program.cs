@@ -43,7 +43,7 @@ internal static class Program
         _ = System.Text.Encoding.GetEncoding(1252);
         // Before any MessageBox, so the dialog gets visual styles and the DPI settings.
         ApplicationConfiguration.Initialize();
-
+      
         // v1.7: unhandled exceptions go to StrapData\crash.log (personal paths scrubbed) instead
         // of the raw .NET exception dialog.
         CrashLog.Install();

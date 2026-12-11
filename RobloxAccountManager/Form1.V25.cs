@@ -56,6 +56,7 @@ public partial class Form1
 
         BuildYtzV25MaintenancePage(); // v2.5 Maintenance Suite
         BuildYtzV26HistoryPage();     // v2.6 History (Day / Week / Month)
+        BuildYtzV27Pages();           // v2.7 Gaming Performance, GPU & Profiles
         PolishYtzSidebarCredit();      // v2.5 UI polish
     }
 
@@ -92,7 +93,8 @@ public partial class Form1
     {
         try
         {
-            if (IsDisposed || tabMain.SelectedTab != tabYtzDiagnostics) return;
+            // v2.7: the same 3-second timer also drives the Gaming Performance pages while one is open.
+            if (IsDisposed || (tabMain.SelectedTab != tabYtzDiagnostics && !YtzGamingPageOpen)) return;
             await _ytzHealthMonitor.SampleAsync(YtzHealthInputs()); // Sampled shows it.
         }
         catch
@@ -177,7 +179,7 @@ public partial class Form1
             (ClientHealthSnapshot snapshot, HealthHistoryStats stats, RepairAnalytics analytics, IReadOnlyList<RepairHistoryEntry> entries) = YtzDiagnosticsData(now);
             IReadOnlyList<(string Name, string Text)> package = DiagnosticPackage.Build(snapshot, stats, analytics, entries,
                 MaintenanceRecommender.Recommend(snapshot, stats, analytics), YtzSnapshots.List(),
-                IsStrapSoloMode ? "Solo Strap" : "Multi-Alt", now);
+                IsStrapSoloMode ? "Solo Strap" : "Multi-Alt", now, _ytzGaming.Latest); // v2.7: + Gaming Performance, Backup & Restore Health
 
             using var dialog = new SaveFileDialog
             {

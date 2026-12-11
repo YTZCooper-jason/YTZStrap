@@ -55,7 +55,18 @@ public enum HealthCheckId
     ThemeSync,
     Isolation,
     LastOptimization,
-    AppVersion
+    AppVersion,
+
+    // v2.7: Gaming Performance checks (appended; scored only in the Gaming Performance Score, never in the health score).
+    GpuDriver,
+    Hags,
+    GraphicsPreference,
+    WindowedOptimizations,
+    BackgroundLoad,
+    LatencyQuality,
+    GpuProfile,
+    FrameStability,
+    RestoreCapability
 }
 
 /// <summary>

@@ -60,6 +60,49 @@ public static class SystemMonitor
 
     private static double _currentRamUsagePercent = 0;
 
+    // v2.7 (Gaming Performance: background load): whole-machine CPU load from GetSystemTimes,
+    // measured between two calls (no timer of its own: the existing health samples drive it).
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetSystemTimes(out long idleTime, out long kernelTime, out long userTime);
+
+    private static readonly object CpuGate = new();
+    private static (long Idle, long Total, DateTime AtUtc)? _lastCpu;
+    private static int? _lastCpuPercent;
+
+    /// <summary>
+    /// v2.7: the system CPU load in percent since the previous call (at least 1 s apart; a closer call
+    /// returns the last value). Null until two readings exist or when Windows does not report it.
+    /// Never throws.
+    /// </summary>
+    public static int? SampleCpuLoadPercent()
+    {
+        try
+        {
+            if (!GetSystemTimes(out long idle, out long kernel, out long user)) return null;
+            long total = kernel + user; // kernel time includes idle time
+            DateTime now = DateTime.UtcNow;
+            lock (CpuGate)
+            {
+                if (_lastCpu is { } last && now - last.AtUtc < TimeSpan.FromSeconds(1)) return _lastCpuPercent;
+                int? percent = null;
+                if (_lastCpu is { } prev && total > prev.Total)
+                {
+                    double busy = 1.0 - (double)(idle - prev.Idle) / (total - prev.Total);
+                    percent = (int)Math.Round(Math.Clamp(busy, 0, 1) * 100);
+                }
+
+                _lastCpu = (idle, total, now);
+                if (percent != null) _lastCpuPercent = percent;
+                return percent ?? _lastCpuPercent;
+            }
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
     /// <summary>
     /// v2.7: The system memory load in percent (0 to 100, with decimals) from the last sample
     /// taken by GetSummary, GetResourceSummary or IsSystemRamCritical. 0 until the first

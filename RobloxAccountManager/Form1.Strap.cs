@@ -144,6 +144,11 @@ public sealed class StrapSettings
     public DateTime? MaintenanceLastRunUtc { get; set; }
     public List<MaintenanceRunRecord> MaintenanceLog { get; set; } = new();
 
+    // v2.7: Gaming Performance profiles and the last before / after verification.
+    public string GamingProfile { get; set; } = nameof(GamingProfileId.Balanced);
+    public List<string> GamingCustomTweaks { get; set; } = GamingProfiles.CustomDefault.Select(t => t.ToString()).ToList();
+    public GamingVerificationRecord? LastGamingVerification { get; set; }
+
     private static readonly JsonSerializerOptions Options = new() { WriteIndented = true };
 
     /// <summary>
@@ -214,6 +219,11 @@ public sealed class StrapSettings
                                   RobloxAccountManager.MaintenanceTasks.SafeRepairs | RobloxAccountManager.MaintenanceTasks.ReportGeneration);
         if (MaintenanceLastRunUtc is DateTime last && last > DateTime.UtcNow.AddDays(1)) MaintenanceLastRunUtc = null; // a clock or file error
         MaintenanceLog = MaintenanceLog.Where(r => r != null).OrderByDescending(r => r.AtUtc).Take(MaintenanceScheduler.MaxLog).ToList();
+
+        // v2.7
+        GamingProfile = GamingProfiles.Parse(GamingProfile).ToString();
+        GamingCustomTweaks = GamingProfiles.ParseTweaks(GamingCustomTweaks).Select(t => t.ToString()).ToList();
+        if (LastGamingVerification is { } v && (v.AtUtc == default || v.AtUtc > DateTime.UtcNow.AddDays(1))) LastGamingVerification = null;
     }
 
     public bool Save(string path)
@@ -888,13 +898,16 @@ public partial class Form1
         mods.SoloOrder = 4;
         sessions.SoloOrder = 5;
         appearance.SoloOrder = 6;
-        var windows = new StrapSection("Windows Optimization", "Network, scheduler, GPU priority and power plan tuning for Windows itself", "")
+        // v2.7: "Windows & Gaming" (Windows + Gaming Performance Suite): two more pages beside it.
+        var windows = new StrapSection("Windows & Gaming", "Measured, reversible Windows and GPU tuning","")
         {
             Modes = StrapAppModes.Both,
             SoloOrder = 2,
             MultiOrder = 25 // Performance is index 2 (20)
         };
         windows.Pages.Add(("Windows Optimization", tabYtzWinOpt));
+        windows.Pages.Add(("Gaming Performance", tabYtzGaming)); // v2.7
+        windows.Pages.Add(("GPU & Profiles", tabYtzGpuProfiles)); // v2.7
         _strapSections.Add(windows);
 
         // v2.3 (appended: index 12): Health Dashboard, in both modes. Solo Strap: right under
@@ -2701,6 +2714,7 @@ public partial class Form1
         ReapplyYtzV25Chrome(); // v2.5: Diagnostics
         ReapplyYtzMaintenanceChrome(); // v2.5: Maintenance
         ReapplyYtzHistoryChrome();     // v2.6: History
+        ReapplyYtzGamingChrome();      // v2.7: Gaming Performance, GPU & Profiles
 
         pnlStrapSidebar.Invalidate(true);
         pnlStrapHeader.Invalidate(true);

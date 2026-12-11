@@ -113,17 +113,18 @@ public partial class Form1
         }
 
         cmbYtzFps = AddStrapCombo(tuner, 140, 100, 150,
-            FlagWatchdogEngine.QuickFpsChoices.Select(f => f == 999 ? "999 (uncapped)" : f.ToString(CultureInfo.InvariantCulture)).ToArray());
+            FlagWatchdogEngine.QuickFpsChoices.Select(f => f.ToString(CultureInfo.InvariantCulture)).ToArray());
         cmbYtzGraphicsApi = AddStrapCombo(tuner, 140, 136, 150, FlagWatchdogEngine.GraphicsApiChoices);
         cmbYtzLighting = AddStrapCombo(tuner, 140, 172, 150, FlagWatchdogEngine.LightingChoices);
         cmbYtzTexture = AddStrapCombo(tuner, 140, 208, 150, FlagWatchdogEngine.TextureChoices);
 
-        Label fpsTag = AddStrapLabel(tuner, "native cap ≤ 240", 302, 104, 152, muted: true, StrapFonts.Small);
+        Label fpsTag = AddStrapLabel(tuner, "native setting", 302, 104, 152, muted: true, StrapFonts.Small);
         Label apiTag = AddStrapLabel(tuner, "allowlisted", 302, 140, 152, muted: true, StrapFonts.Small);
         Label lightTag = AddStrapLabel(tuner, "not allowlisted", 302, 176, 152, muted: true, StrapFonts.Small);
         Label texTag = AddStrapLabel(tuner, "allowlisted", 302, 212, 152, muted: true, StrapFonts.Small);
         apiTag.ForeColor = texTag.ForeColor = StrapPalette.Emerald;
-        lightTag.ForeColor = fpsTag.ForeColor = StrapPalette.Amber;
+        lightTag.ForeColor = StrapPalette.Amber;
+        fpsTag.ForeColor = StrapPalette.Emerald;
         foreach (Label tag in new[] { fpsTag, apiTag, lightTag, texTag }) tag.Tag = "dynamic";
 
         lblYtzRenderNote = AddStrapLabel(tuner, string.Empty, 16, 246, 438, muted: true, StrapFonts.Small, height: 40);
@@ -135,8 +136,8 @@ public partial class Form1
         }
 
         _strapTips?.SetToolTip(cmbYtzFps,
-            "Written as DFIntTaskSchedulerTargetFps (not on Roblox's allowlist) and, with \"Sync native FPS cap\" on, as Roblox's own Maximum Frame Rate, " +
-            "which only offers 30-240: 360 and 999 are written to the flag but the native cap stays at 240.");
+            "Applied as Roblox's own Maximum Frame Rate setting (with \"Sync FPS menu\" on). v2.7 retired the FastFlag FPS unlocker: " +
+            "DFIntTaskSchedulerTargetFps is no longer written. Use Gaming Performance to measure what actually limits your frame rate.");
         _strapTips?.SetToolTip(cmbYtzGraphicsApi, "FFlagDebugGraphicsPreferD3D11 / Vulkan / OpenGL (allowlisted). Only one is ever set; Auto removes all three.");
         _strapTips?.SetToolTip(cmbYtzLighting,
             "Voxel: DFFlagDebugRenderForceTechnologyVoxel. ShadowMap: FFlagDebugForceFutureIsBrightPhase2. Future: FFlagDebugForceFutureIsBrightPhase3. " +
@@ -576,9 +577,9 @@ public partial class Form1
         if (_strapEngine == null) return;
 
         string strict = _strapEngine.StrictAllowlist
-            ? "Strict Allowlist is on: the FPS flag and lighting flags are skipped (only allowlisted flags are written)."
+            ? "Strict Allowlist is on: the lighting flags are skipped (only allowlisted flags are written)."
             : "Strict Allowlist is off: every flag is written; Roblox still ignores the non-allowlisted ones.";
-        string native = fps > 240 ? " Native FPS cap: 240 (Roblox's menu maximum)." : string.Empty;
+        string native = " FPS " + fps + " uses Roblox's own frame-rate setting.";
         lblYtzRenderNote.Text = strict + native;
     }
 

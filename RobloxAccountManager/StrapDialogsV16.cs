@@ -379,14 +379,14 @@ public sealed class WhatsNewDialog : StrapDialogBase
 {
     public static readonly IReadOnlyList<(string Title, string Text)> Highlights = new[]
     {
-        // v2.6 highlights (a quality release, with the v2.5 essentials).
-        ("History: Day, Week, Month", "Health & Diagnostics > History: health and repair trends from what is already stored on this PC."),
-        ("Clearer Recommendations", "Each one says how many score points it costs, grouped by area and ordered by severity and impact."),
-        ("Lighter Health Checks", "One network scan per check and background checks every 5 minutes: less work while you play."),
-        ("Safer Settings & History", "A damaged settings or history file is kept as a .damaged copy and you are told, not silently reset."),
-        ("Easier Keyboard Use", "A clearer focus ring on every button, Home / End on choice bars, and screen reader labels."),
-        ("Welcome for New Installs", "A short first-run guide to where to start, the two modes, help tooltips and privacy."),
-        ("Maintenance Suite (v2.5)", "Scheduled maintenance, snapshots, smart recommendations and the privacy-scrubbed diagnostic package.")
+        // v2.7 highlights: the Gaming Performance & GPU Optimization Suite (with the v2.6 essentials).
+        ("Gaming Performance", "Windows & Gaming > Gaming Performance: performance and readiness scores, FPS stability, latency and history."),
+        ("GPU Detection", "NVIDIA, AMD and Intel: model, driver version and age, dedicated and shared VRAM, Roblox's graphics preference."),
+        ("Gaming Profiles", "Balanced, Competitive, Maximum Performance, Streaming or Custom: backed up, validated and measured before and after."),
+        ("Recommendations", "Game Mode, GPU scheduling, power plan, driver age, memory and load, each with its severity and expected gain."),
+        ("Backup & Restore Health", "Every backup is checked, older backups are migrated, and a .reg restore file works without " + AppBrand.Name + "."),
+        ("FPS Unlocker Retired", "The FastFlag FPS unlocker is gone: the FPS cap now uses Roblox's own Maximum Frame Rate setting."),
+        ("History & Diagnostics (v2.6)", "Day / Week / Month trends, recommendations with score impact, and the scrubbed diagnostic package.")
     };
 
     /// <summary>
@@ -397,7 +397,7 @@ public sealed class WhatsNewDialog : StrapDialogBase
     {
         ("Start Here", "Solo Strap: pick an account and a game on Home & Launch, then Launch. Multi-Alt: add accounts first."),
         ("Two Modes", "Switch between Solo Strap and Multi-Alt at the top of the sidebar at any time. Settings are kept."),
-        ("Faster Games", "Presets and Windows Optimization tune Roblox and Windows. Every change is backed up and can be undone."),
+        ("Faster Games", "Presets and Windows & Gaming tune Roblox, Windows and your GPU. Every change is backed up and can be undone."),
         ("Health & Diagnostics", "A live health score with safe one-click repairs, history, maintenance and recommendations."),
         ("Make It Yours", "Appearance and Mods, Sky & Audio change how Roblox looks and sounds in " + AppBrand.Name + "'s own client copy."),
         ("Hover for Help", "Settings explain themselves when you hover over them. Badges mark the recommended and beginner-safe ones."),

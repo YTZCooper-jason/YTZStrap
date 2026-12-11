@@ -338,7 +338,17 @@ public partial class Form1
     private HealthSnapshotRecord CurrentYtzSnapshotRecord()
     {
         (ClientHealthSnapshot snapshot, HealthHistoryStats stats, RepairAnalytics analytics, _) = YtzDiagnosticsData(DateTime.UtcNow);
-        return HealthSnapshotRecord.From(snapshot, stats, analytics);
+        HealthSnapshotRecord record = HealthSnapshotRecord.From(snapshot, stats, analytics);
+
+        // v2.7: snapshots also keep the Gaming Performance and Readiness scores (Score History, verification).
+        GamingReport gaming = _ytzGaming.Latest;
+        if (gaming.TakenUtc != DateTime.MinValue)
+        {
+            record.GamingScore = gaming.Score;
+            record.GamingReadiness = gaming.Readiness;
+        }
+
+        return record;
     }
 
     private void SaveYtzSnapshot()

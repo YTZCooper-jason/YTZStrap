@@ -164,11 +164,7 @@ public partial class Form1
 
             result = (JsonObject)pack.DeepClone();
 
-            // Keep the profile's FPS cap when the pack has none.
-            if (!result.ContainsKey(FlagWatchdogEngine.FpsFlagName))
-            {
-                result[FlagWatchdogEngine.FpsFlagName] = _strapEngine.GetProfile(kind).FpsCap;
-            }
+            // v2.7: the profile keeps its FPS cap (native Maximum Frame Rate); no FPS flag is added.
         }
 
         txtStrapFlagsJson.Text = result.ToJsonString(StrapIndentedJson).Replace("\r\n", "\n").Replace("\n", "\r\n");

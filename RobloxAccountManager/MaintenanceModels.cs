@@ -136,8 +136,11 @@ public enum RecommendationSeverity
 /// (Overall, System, Network, YTZStrap, Repairs) and Impact is the score points its issues cost now.
 /// </summary>
 public sealed record MaintenanceRecommendation(string Id, string Title, string Reason, RecommendationSeverity Severity, string SuggestedAction,
-    string Area = "Overall", int Impact = 0)
+    string Area = "Overall", int Impact = 0, string Effect = "")
 {
+    /// <summary>v2.7: the expected gain in score points ("+6 pts"), or empty.</summary>
+    public string GainText => Impact > 0 ? "+" + Impact + " pt" + (Impact == 1 ? "" : "s") : string.Empty;
+
     public string SeverityName => Severity.ToString();
 
     public Color Color => Severity switch
@@ -149,7 +152,8 @@ public sealed record MaintenanceRecommendation(string Id, string Title, string R
 
     /// <summary>Tooltip and report text: area, severity, impact, reason and action.</summary>
     public string Explain() =>
-        Area + "  ·  " + SeverityName + (Impact > 0 ? "  ·  costs " + Impact + " point" + (Impact == 1 ? "" : "s") : string.Empty) + "\n" +
+        Area + "  ·  " + SeverityName + (Impact > 0 ? "  ·  costs " + Impact + " point" + (Impact == 1 ? "" : "s") : string.Empty) +
+        (Effect.Length > 0 ? "  ·  affects " + Effect : string.Empty) + "\n" +
         Reason + "\nSuggested: " + SuggestedAction;
 }
 
@@ -323,11 +327,61 @@ public static class MaintenanceRecommender
             .ToList();
     }
 
+    /// <summary>
+    /// v2.7: Gaming Performance recommendations, from the same rules engine: severity from the
+    /// check's level, impact (the expected gain) from the points the check costs in the Gaming
+    /// Performance Score, Effect = what it changes in game. Ordered like the health ones.
+    /// </summary>
+    public static IReadOnlyList<MaintenanceRecommendation> RecommendGaming(GamingReport report)
+    {
+        var list = new List<MaintenanceRecommendation>();
+        if (report.TakenUtc == DateTime.MinValue) return list;
+
+        HealthItem? Issue(HealthCheckId id) => report.Get(id) is { Scored: true, Level: HealthLevel.Warning or HealthLevel.Critical } i ? i : null;
+        int Gain(HealthCheckId id) => PointsLost(report.Items, id);
+        static RecommendationSeverity FromLevel(HealthLevel level) => level == HealthLevel.Critical ? RecommendationSeverity.Critical
+            : level == HealthLevel.Warning ? RecommendationSeverity.Warning : RecommendationSeverity.Info;
+
+        void Rule(HealthCheckId id, string key, string title, string effect, string area, RecommendationSeverity? cap = null)
+        {
+            if (Issue(id) is not { } item) return;
+            RecommendationSeverity severity = FromLevel(item.Level);
+            if (cap is RecommendationSeverity c && severity > c) severity = c;
+            list.Add(new MaintenanceRecommendation(key, title, item.Label + " is " + item.Value + ". " + item.Detail, severity,
+                item.Recommendation ?? "Apply a Gaming Performance profile.", area, Gain(id), effect));
+        }
+
+        Rule(HealthCheckId.RestoreCapability, "gaming-restore", "Restore capability compromised", "safety", "Backup");
+        Rule(HealthCheckId.PowerPlan, "gaming-power", "Power plan mismatch", "frame pacing", "System");
+        Rule(HealthCheckId.GameMode, "gaming-game-mode", "Game Mode disabled", "frame rate", "System");
+        Rule(HealthCheckId.Hags, "gaming-hags", "HAGS disabled", "frame latency", "GPU", RecommendationSeverity.Warning);
+        Rule(HealthCheckId.GpuDriver, "gaming-driver", "Driver outdated", "stability and frame rate", "GPU");
+        Rule(HealthCheckId.GpuProfile, "gaming-gpu-profile", "GPU profile not optimized", "frame pacing", "GPU");
+        Rule(HealthCheckId.GraphicsPreference, "gaming-gpu-preference", "Roblox may use the integrated GPU", "frame rate", "GPU");
+        Rule(HealthCheckId.WindowedOptimizations, "gaming-windowed", "Windowed optimizations off", "input latency", "GPU", RecommendationSeverity.Info);
+        Rule(HealthCheckId.AvailableRam, "gaming-memory", "Memory pressure", "stutter", "System");
+        Rule(HealthCheckId.BackgroundLoad, "gaming-load", "Heavy background load", "frame rate", "System");
+        Rule(HealthCheckId.LatencyQuality, "gaming-latency", "Unstable connection", "network latency", "Network");
+
+        if (list.Count == 0)
+        {
+            list.Add(new MaintenanceRecommendation("gaming-all-good", "No action needed",
+                "Gaming Performance is " + HealthScore.BandName(report.Band) + " (" + report.Score + ") with nothing left to tune.",
+                RecommendationSeverity.Info, "Check again after a driver or Windows update.", "Overall", 0, string.Empty));
+        }
+
+        string[] areas = { "Backup", "System", "GPU", "Network", "Overall" };
+        return list.OrderByDescending(r => r.Severity).ThenByDescending(r => r.Impact).ThenBy(r => Array.IndexOf(areas, r.Area)).ToList();
+    }
+
     /// <summary>The score points these checks cost right now (HealthScore's own weighting).</summary>
-    public static int PointsLost(ClientHealthSnapshot snapshot, params HealthCheckId[] ids)
+    public static int PointsLost(ClientHealthSnapshot snapshot, params HealthCheckId[] ids) => PointsLost(snapshot.Items, ids);
+
+    /// <summary>v2.7: the same, over any scored list (the Gaming Performance checks).</summary>
+    public static int PointsLost(IEnumerable<HealthItem> items, params HealthCheckId[] ids)
     {
         double total = 0, lost = 0;
-        foreach (HealthItem item in snapshot.Items)
+        foreach (HealthItem item in items)
         {
             if (!item.Scored) continue;
             total += item.Weight;
@@ -378,6 +432,13 @@ public sealed class HealthSnapshotRecord
     public int RepairsFailed { get; set; }
     public string MostCommonIssue { get; set; } = string.Empty;
 
+    // v2.7: Gaming Performance (absent in older snapshots, which still load).
+    public int? GamingScore { get; set; }
+    public int? GamingReadiness { get; set; }
+
+    /// <summary>v2.7: why it was saved ("Before Competitive", "After Competitive"); empty for a manual snapshot.</summary>
+    public string Note { get; set; } = string.Empty;
+
     [JsonIgnore]
     public string FileName { get; set; } = string.Empty;
 
@@ -415,6 +476,8 @@ public sealed class HealthSnapshotRecord
         var sb = new StringBuilder();
         sb.AppendLine("Snapshot " + TakenUtc.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture) + " UTC  (" + AppVersion + ")");
         sb.AppendLine("Health Score " + Score + " / 100 (" + HealthScore.BandName(Band) + ")");
+        if (GamingScore is int g) sb.AppendLine("Gaming Performance " + g + " / 100" + (GamingReadiness is int r ? ", Readiness " + r + " / 100" : string.Empty));
+        if (Note.Length > 0) sb.AppendLine("Note: " + Note);
         sb.AppendLine("History: " + HistorySamples + " samples, best " + BestScore + ", worst " + WorstScore + ", average " + AverageScore +
                       (HourTrend is int t ? ", last-hour trend " + (t >= 0 ? "+" : "") + t : string.Empty));
         sb.AppendLine("Repairs: " + RepairsTotal + " total, " + RepairsAutoHeal + " Auto Heal, " + RepairsManual + " manual, " + RepairsFailed + " failed" +
@@ -573,6 +636,9 @@ public sealed class HealthSnapshotStore
             }
 
             record.MostCommonIssue = DiagnosticReport.Sanitize(record.MostCommonIssue ?? string.Empty);
+            record.Note = DiagnosticReport.Sanitize(record.Note ?? string.Empty);
+            if (record.GamingScore is int g) record.GamingScore = Math.Clamp(g, 0, 100);
+            if (record.GamingReadiness is int r) record.GamingReadiness = Math.Clamp(r, 0, 100);
             record.AppVersion = DiagnosticReport.Sanitize(record.AppVersion ?? string.Empty);
             record.FileName = info.Name;
             return record;
@@ -617,7 +683,7 @@ public static class DiagnosticPackage
     public static IReadOnlyList<(string Name, string Text)> Build(
         ClientHealthSnapshot snapshot, HealthHistoryStats stats, RepairAnalytics analytics,
         IReadOnlyList<RepairHistoryEntry> repairs, IReadOnlyList<MaintenanceRecommendation> recommendations,
-        IReadOnlyList<HealthSnapshotRecord> snapshots, string appMode, DateTime nowUtc)
+        IReadOnlyList<HealthSnapshotRecord> snapshots, string appMode, DateTime nowUtc, GamingReport? gaming = null)
     {
         string header = AppBrand.Name + " " + AppBrand.DisplayVersion + "  ·  " + AppBrand.Credit + "  ·  GPL-3.0" + Environment.NewLine +
                         "Created " + nowUtc.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture) + " UTC. " +
@@ -656,7 +722,7 @@ public static class DiagnosticPackage
         foreach (HealthSnapshotRecord s in snapshots.Take(10)) snapText.AppendLine(s.ToText());
         if (snapshots.Count >= 2) snapText.AppendLine(new SnapshotComparison(snapshots[1], snapshots[0]).ToText());
 
-        return new List<(string, string)>
+        var entries = new List<(string, string)>
         {
             ("Diagnostic-Report.txt", DiagnosticReport.Build(snapshot, stats, analytics, repairs, appMode, nowUtc)),
             ("Health-Summary.txt", DiagnosticReport.Sanitize(health.ToString())),
@@ -664,6 +730,24 @@ public static class DiagnosticPackage
             ("Analytics-Summary.txt", DiagnosticReport.Sanitize(analyticsText.ToString())),
             ("Snapshot-Information.txt", DiagnosticReport.Sanitize(snapText.ToString()))
         };
+
+        // v2.7: Gaming Performance and Backup & Restore Health.
+        if (gaming != null && gaming.TakenUtc != DateTime.MinValue)
+        {
+            var gamingText = new StringBuilder(header);
+            gamingText.AppendLine("GAMING PERFORMANCE").AppendLine();
+            gamingText.AppendLine(gaming.ToText());
+            gamingText.AppendLine("Recommendations:");
+            foreach (MaintenanceRecommendation r in MaintenanceRecommender.RecommendGaming(gaming))
+            {
+                gamingText.AppendLine("  [" + r.SeverityName + "] [" + r.Area + "] " + r.Title + (r.Impact > 0 ? " (expected gain " + r.GainText + ")" : string.Empty) + ": " + r.SuggestedAction);
+            }
+
+            entries.Add(("Gaming-Performance.txt", DiagnosticReport.Sanitize(gamingText.ToString())));
+            entries.Add(("Backup-Restore-Health.txt", DiagnosticReport.Sanitize(header + gaming.Restore.ToText())));
+        }
+
+        return entries;
     }
 
     /// <summary>Writes the entries as a zip (replacing the file).</summary>

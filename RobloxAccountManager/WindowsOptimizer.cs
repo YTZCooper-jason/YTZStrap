@@ -12,7 +12,11 @@ using Microsoft.Win32;
 
 namespace RobloxAccountManager;
 
-/// <summary>v2.1: the six Windows optimizations (Windows only: Roblox's files, memory and packets are never touched).</summary>
+/// <summary>
+/// v2.1: the six Windows optimizations (Windows only: Roblox's files, memory and packets are never touched).
+/// v2.7: three GPU / graphics settings appended (Gaming Performance profiles). The backup file stores
+/// these as numbers, so values are only ever appended: a backup made by any version keeps its meaning.
+/// </summary>
 public enum WinTweak
 {
     NetworkThrottling,
@@ -20,7 +24,30 @@ public enum WinTweak
     Mmcss,
     ForegroundBoost,
     GameDvr,
-    PowerPlan
+    PowerPlan,
+
+    // v2.7 (GPU & graphics; never reorder: stored as numbers in windows_system_backup.json)
+    GameMode,
+    Hags,
+    WindowedOptimizations
+}
+
+/// <summary>v2.7: what the backup file says about restore capability (checked before every apply and restore).</summary>
+public sealed record WinBackupValidation(
+    bool Exists,
+    bool Readable,
+    int Version,
+    int Entries,
+    int RestorableEntries,
+    int UnknownEntries,
+    int GpuEntries,
+    bool HasPowerPlan,
+    bool Applied,
+    DateTime? LastAppliedUtc,
+    string Problem)
+{
+    /// <summary>True when there is nothing to restore, or every entry can be put back.</summary>
+    public bool Healthy => !Exists || (Readable && UnknownEntries == 0 && Problem.Length == 0);
 }
 
 public sealed record WinTweakInfo(WinTweak Id, string Title, string Change, string What);
@@ -46,7 +73,8 @@ public sealed class WinRegistryBackupEntry
 
 public sealed class WindowsSystemBackup
 {
-    public int Version { get; set; } = 1;
+    /// <summary>v2.7: 2. Version 1 files (v2.1-v2.6) load unchanged: the format only gained optional fields.</summary>
+    public int Version { get; set; } = WindowsOptimizer.BackupFormatVersion;
     public DateTime CreatedUtc { get; set; }
     public string UserSid { get; set; } = string.Empty;
     public string? OriginalPowerScheme { get; set; }
@@ -89,6 +117,16 @@ public static class WindowsOptimizer
     private const string GameConfigStoreKey = @"System\GameConfigStore";
     private const string GameDvrKey = @"SOFTWARE\Microsoft\Windows\CurrentVersion\GameDVR";
 
+    // v2.7: GPU & graphics settings (Windows' own documented switches).
+    public const string GameBarKey = @"Software\Microsoft\GameBar";
+    public const string GraphicsDriversKey = @"SYSTEM\CurrentControlSet\Control\GraphicsDrivers";
+    public const string UserGpuPreferencesKey = @"Software\Microsoft\DirectX\UserGpuPreferences";
+    public const string DirectXGlobalSettingsName = "DirectXUserGlobalSettings";
+    private const string SwapEffectSetting = "SwapEffectUpgradeEnable";
+
+    /// <summary>v2.7: the backup file format this version writes (1: v2.1-v2.6).</summary>
+    public const int BackupFormatVersion = 2;
+
     public const string HighPerformanceScheme = "8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c";
     public const string UltimatePerformanceTemplate = "e9a42b02-d5df-448d-aa00-03f14749eb61";
     public const string BalancedScheme = "381b4222-f694-41f0-9685-ff5bb260df2e";
@@ -117,6 +155,28 @@ public static class WindowsOptimizer
             "Keeps CPU cores boosted instead of dropping clock speed to save power, so frame times do not stutter when the CPU ramps up. Uses more power on a laptop.")
     };
 
+    /// <summary>v2.7: the GPU &amp; graphics settings used by the Gaming Performance profiles.</summary>
+    public static readonly IReadOnlyList<WinTweakInfo> GpuTweaks = new[]
+    {
+        new WinTweakInfo(WinTweak.GameMode, "Windows Game Mode On",
+            "AutoGameModeEnabled = 1 (your account)",
+            "Windows gives the game in front CPU and GPU priority and holds back Windows Update installs and driver installs while you play."),
+        new WinTweakInfo(WinTweak.Hags, "Hardware-Accelerated GPU Scheduling",
+            "HwSchMode = 2 (restart needed)",
+            "The GPU schedules its own work instead of the CPU doing it, which lowers frame latency on supported GPUs and drivers. Takes effect after a restart."),
+        new WinTweakInfo(WinTweak.WindowedOptimizations, "Optimizations for Windowed Games",
+            "SwapEffectUpgradeEnable = 1 (your account)",
+            "Windowed and borderless games use the flip presentation model: lower latency, and variable refresh rate works without exclusive full screen.")
+    };
+
+    /// <summary>v2.7: every setting YTZStrap can change (the six classic tweaks first).</summary>
+    public static readonly IReadOnlyList<WinTweakInfo> AllTweaks = Tweaks.Concat(GpuTweaks).ToList();
+
+    /// <summary>v2.7: the classic six (what "Optimize Windows for Gaming" applies).</summary>
+    public static readonly IReadOnlyList<WinTweak> ClassicTweaks = Tweaks.Select(t => t.Id).ToList();
+
+    public static WinTweakInfo Info(WinTweak tweak) => AllTweaks.First(t => t.Id == tweak);
+
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
 
     /// <summary>Windows' stock values (no value set means the same for the Nagle and capture values).</summary>
@@ -129,7 +189,8 @@ public static class WindowsOptimizer
         ["Scheduling Category"] = "Medium",
         ["SFIO Priority"] = "Normal",
         ["Win32PrioritySeparation"] = "2",
-        ["GameDVR_Enabled"] = "1"
+        ["GameDVR_Enabled"] = "1",
+        ["AutoGameModeEnabled"] = "1"
     };
 
     // =====================================================================
@@ -138,8 +199,14 @@ public static class WindowsOptimizer
 
     private sealed record RegTarget(WinTweak Tweak, string Hive, string SubKey, string Name, string Kind, string Value);
 
-    private static List<RegTarget> BuildTargets()
+    /// <summary>
+    /// The registry values to write. tweaks: which settings (null = the classic six). sid: in the
+    /// elevated helper, the signed-in user's SID, so a CurrentUser value that is merged (the
+    /// DirectX global settings string) is read from that user's hive, not the approving admin's.
+    /// </summary>
+    private static List<RegTarget> BuildTargets(IEnumerable<WinTweak>? tweaks = null, string? sid = null)
     {
+        var wanted = new HashSet<WinTweak>(tweaks ?? ClassicTweaks);
         var list = new List<RegTarget>
         {
             new(WinTweak.NetworkThrottling, "LocalMachine", SystemProfileKey, "NetworkThrottlingIndex", "DWord", uint.MaxValue.ToString(CultureInfo.InvariantCulture)),
@@ -153,14 +220,107 @@ public static class WindowsOptimizer
             new(WinTweak.GameDvr, "CurrentUser", GameDvrKey, "AppCaptureEnabled", "DWord", "0")
         };
 
-        foreach (string adapter in ActiveIpv4AdapterIds())
+        if (wanted.Contains(WinTweak.Nagle))
         {
-            string key = InterfacesKey + @"\" + adapter;
-            list.Add(new(WinTweak.Nagle, "LocalMachine", key, "TcpNoDelay", "DWord", "1"));
-            list.Add(new(WinTweak.Nagle, "LocalMachine", key, "TcpAckFrequency", "DWord", "1"));
+            foreach (string adapter in ActiveIpv4AdapterIds())
+            {
+                string key = InterfacesKey + @"\" + adapter;
+                list.Add(new(WinTweak.Nagle, "LocalMachine", key, "TcpNoDelay", "DWord", "1"));
+                list.Add(new(WinTweak.Nagle, "LocalMachine", key, "TcpAckFrequency", "DWord", "1"));
+            }
         }
 
-        return list;
+        // v2.7: GPU & graphics.
+        if (wanted.Contains(WinTweak.GameMode))
+        {
+            list.Add(new(WinTweak.GameMode, "CurrentUser", GameBarKey, "AutoGameModeEnabled", "DWord", "1"));
+        }
+
+        if (wanted.Contains(WinTweak.Hags) && HagsAvailable())
+        {
+            list.Add(new(WinTweak.Hags, "LocalMachine", GraphicsDriversKey, "HwSchMode", "DWord", "2"));
+        }
+
+        if (wanted.Contains(WinTweak.WindowedOptimizations))
+        {
+            string? current = sid != null
+                ? ReadUserValue(sid, UserGpuPreferencesKey, DirectXGlobalSettingsName)
+                : Read("CurrentUser", UserGpuPreferencesKey, DirectXGlobalSettingsName);
+            list.Add(new(WinTweak.WindowedOptimizations, "CurrentUser", UserGpuPreferencesKey, DirectXGlobalSettingsName, "String",
+                MergeDirectXSetting(current, SwapEffectSetting, "1")));
+        }
+
+        return list.Where(t => wanted.Contains(t.Tweak)).ToList();
+    }
+
+    /// <summary>v2.7: HAGS can be switched on Windows 10 2004 (build 19041) and later, where the GraphicsDrivers key exists.</summary>
+    public static bool HagsAvailable()
+    {
+        if (Environment.OSVersion.Version.Build < 19041) return false;
+        try
+        {
+            using RegistryKey baseKey = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64);
+            using RegistryKey? key = baseKey.OpenSubKey(GraphicsDriversKey);
+            return key != null;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// v2.7: "A=1;B=0;" with name set to value; every other setting in the string is kept in its
+    /// order, so turning one option on never resets the user's other DirectX choices.
+    /// </summary>
+    public static string MergeDirectXSetting(string? current, string name, string value)
+    {
+        var parts = new List<string>();
+        bool found = false;
+        foreach (string raw in (current ?? string.Empty).Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            int eq = raw.IndexOf('=');
+            string key = eq < 0 ? raw : raw[..eq];
+            if (string.Equals(key, name, StringComparison.OrdinalIgnoreCase))
+            {
+                if (!found) parts.Add(name + "=" + value);
+                found = true;
+            }
+            else
+            {
+                parts.Add(raw);
+            }
+        }
+
+        if (!found) parts.Add(name + "=" + value);
+        return string.Join(";", parts) + ";";
+    }
+
+    /// <summary>v2.7: one setting from a DirectX settings string ("SwapEffectUpgradeEnable=1;..."), or null.</summary>
+    public static string? DirectXSetting(string? settings, string name)
+    {
+        foreach (string raw in (settings ?? string.Empty).Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            int eq = raw.IndexOf('=');
+            if (eq > 0 && string.Equals(raw[..eq], name, StringComparison.OrdinalIgnoreCase)) return raw[(eq + 1)..];
+        }
+
+        return null;
+    }
+
+    /// <summary>v2.7: a value from HKEY_USERS\&lt;sid&gt; (the elevated helper reading the signed-in user's hive).</summary>
+    private static string? ReadUserValue(string sid, string subKey, string name)
+    {
+        try
+        {
+            using RegistryKey baseKey = RegistryKey.OpenBaseKey(RegistryHive.Users, RegistryView.Registry64);
+            using RegistryKey? key = baseKey.OpenSubKey(sid + @"\" + subKey);
+            return key?.GetValue(name, null, RegistryValueOptions.DoNotExpandEnvironmentNames) as string;
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     /// <summary>The {GUID}s of the network adapters that are up with an IPv4 address (with a gateway when any has one).</summary>
@@ -261,16 +421,50 @@ public static class WindowsOptimizer
     private static bool Matches(RegTarget t) => string.Equals(Read(t.Hive, t.SubKey, t.Name), t.Value, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>The live state of all six tweaks (registry reads and "powercfg /getactivescheme").</summary>
-    public static List<WinTweakStatus> ReadStatus(string dataFolder)
+    public static List<WinTweakStatus> ReadStatus(string dataFolder) => ReadStatus(dataFolder, ClassicTweaks);
+
+    /// <summary>v2.7: the live state of these settings (registry reads; powercfg only when PowerPlan is asked for).</summary>
+    public static List<WinTweakStatus> ReadStatus(string dataFolder, IEnumerable<WinTweak> tweaks)
     {
-        List<RegTarget> targets = BuildTargets();
+        var wanted = new HashSet<WinTweak>(tweaks);
+        List<RegTarget> targets = BuildTargets(wanted);
         var result = new List<WinTweakStatus>();
 
-        foreach (WinTweakInfo info in Tweaks)
+        foreach (WinTweakInfo info in AllTweaks.Where(t => wanted.Contains(t.Id)))
         {
             if (info.Id == WinTweak.PowerPlan)
             {
                 result.Add(PowerStatus(LoadBackup(dataFolder)));
+                continue;
+            }
+
+            if (info.Id == WinTweak.GameMode)
+            {
+                // On unless AutoGameModeEnabled is 0 (the Windows default is on).
+                string? mode = Read("CurrentUser", GameBarKey, "AutoGameModeEnabled");
+                result.Add(new WinTweakStatus(info.Id, mode != "0", false, true, "Now: Game Mode " + (mode == "0" ? "off" : mode == null ? "on (Windows default)" : "on")));
+                continue;
+            }
+
+            if (info.Id == WinTweak.Hags)
+            {
+                if (!HagsAvailable())
+                {
+                    result.Add(new WinTweakStatus(info.Id, false, false, false, "Not available on this Windows version"));
+                    continue;
+                }
+
+                string? hags = Read("LocalMachine", GraphicsDriversKey, "HwSchMode");
+                string text = hags == "2" ? "on" : hags == "1" ? "off" : "Windows default (not set)";
+                result.Add(new WinTweakStatus(info.Id, hags == "2", false, true, "Now: GPU scheduling " + text));
+                continue;
+            }
+
+            if (info.Id == WinTweak.WindowedOptimizations)
+            {
+                string? swap = DirectXSetting(Read("CurrentUser", UserGpuPreferencesKey, DirectXGlobalSettingsName), SwapEffectSetting);
+                result.Add(new WinTweakStatus(info.Id, swap == "1", false, true,
+                    "Now: windowed optimizations " + (swap == "1" ? "on" : swap == "0" ? "off" : "Windows default (not set)")));
                 continue;
             }
 
@@ -447,13 +641,180 @@ public static class WindowsOptimizer
         try
         {
             string path = BackupPath(dataFolder);
-            return File.Exists(path) ? JsonSerializer.Deserialize<WindowsSystemBackup>(File.ReadAllText(path)) : null;
+            return File.Exists(path) ? Migrate(JsonSerializer.Deserialize<WindowsSystemBackup>(File.ReadAllText(path))) : null;
         }
         catch
         {
             return null;
         }
     }
+
+    // =====================================================================
+    // v2.7: backup migration, validation and a standalone restore file
+    // =====================================================================
+
+    /// <summary>
+    /// v2.7: brings a backup from any earlier version up to the current format in memory. Version 1
+    /// (v2.1-v2.6) only lacks optional fields, so nothing is reinterpreted: every saved original keeps
+    /// its exact meaning. Null and empty entries a hand-edited file can hold are dropped.
+    /// </summary>
+    public static WindowsSystemBackup? Migrate(WindowsSystemBackup? backup)
+    {
+        if (backup == null) return null;
+        backup.Values = (backup.Values ?? new List<WinRegistryBackupEntry>())
+            .Where(v => v != null && !string.IsNullOrEmpty(v.SubKey) && !string.IsNullOrEmpty(v.Name))
+            .ToList();
+        foreach (WinRegistryBackupEntry v in backup.Values)
+        {
+            v.Hive ??= "LocalMachine";
+            v.Kind ??= "DWord";
+            v.Value ??= string.Empty;
+        }
+
+        backup.UserSid ??= string.Empty;
+        if (backup.Version < BackupFormatVersion) backup.Version = BackupFormatVersion;
+        return backup;
+    }
+
+    /// <summary>
+    /// v2.7: writes an older backup forward to the current format, once. The original file is kept
+    /// first as windows_system_backup.v&lt;N&gt;.json, so an update never loses a restore point. Never throws.
+    /// </summary>
+    public static bool MigrateBackupFile(string dataFolder)
+    {
+        try
+        {
+            string path = BackupPath(dataFolder);
+            if (!File.Exists(path)) return false;
+            WindowsSystemBackup? raw = JsonSerializer.Deserialize<WindowsSystemBackup>(File.ReadAllText(path));
+            if (raw == null || raw.Version >= BackupFormatVersion) return false;
+
+            string keep = Path.Combine(dataFolder, "windows_system_backup.v" + raw.Version.ToString(CultureInfo.InvariantCulture) + ".json");
+            if (!File.Exists(keep)) File.Copy(path, keep);
+            SaveBackup(dataFolder, Migrate(raw)!);
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    /// <summary>v2.7: checks the backup file without changing anything (Backup &amp; Restore Health, and before every apply and restore).</summary>
+    public static WinBackupValidation ValidateBackup(string dataFolder)
+    {
+        string path = BackupPath(dataFolder);
+        if (!File.Exists(path)) return new WinBackupValidation(false, false, 0, 0, 0, 0, 0, false, false, null, string.Empty);
+
+        WindowsSystemBackup? backup;
+        int version;
+        try
+        {
+            WindowsSystemBackup? raw = JsonSerializer.Deserialize<WindowsSystemBackup>(File.ReadAllText(path));
+            version = raw?.Version ?? 0;
+            backup = Migrate(raw);
+        }
+        catch
+        {
+            backup = null;
+            version = 0;
+        }
+
+        if (backup == null) return new WinBackupValidation(true, false, 0, 0, 0, 0, 0, false, false, null, "the file cannot be read");
+
+        int restorable = backup.Values.Count(v => Enum.IsDefined(v.Tweak) && IsSupported(v) && IsKnownTarget(v));
+        int unknown = backup.Values.Count - restorable;
+        int gpu = backup.Values.Count(v => v.Tweak is WinTweak.GameMode or WinTweak.Hags or WinTweak.WindowedOptimizations);
+        bool power = ValidGuid(backup.OriginalPowerScheme) != null;
+        string problem = unknown > 0
+            ? unknown + " saved value" + (unknown == 1 ? " is" : "s are") + " not a setting " + AppBrand.Name + " can restore"
+            : backup.Values.Any(v => v.Hive == "CurrentUser") && backup.UserSid.Length > 0 && ValidSid(backup.UserSid) == null
+                ? "the saved account id is damaged"
+                : string.Empty;
+
+        return new WinBackupValidation(true, true, version, backup.Values.Count, restorable, unknown, gpu, power, backup.Applied,
+            backup.Applied ? backup.LastAppliedUtc ?? backup.CreatedUtc : null, problem);
+    }
+
+    /// <summary>v2.7: null when an apply may run; otherwise why not (nothing is changed).</summary>
+    private static string? PreApplyCheck(string dataFolder, List<RegTarget> targets)
+    {
+        WinBackupValidation validation = ValidateBackup(dataFolder);
+        if (!validation.Exists || !validation.Readable) return "The backup could not be saved, so nothing was changed.";
+        if (!validation.Healthy) return "The backup failed validation (" + validation.Problem + "), so nothing was changed.";
+
+        WindowsSystemBackup? backup = LoadBackup(dataFolder);
+        RegTarget? missing = targets.FirstOrDefault(t => FindEntry(backup!, t.Hive, t.SubKey, t.Name) is not { } e || !IsSupported(e));
+        if (missing != null) return "The original of " + Info(missing.Tweak).Title + " could not be saved exactly, so nothing was changed.";
+
+        string? exe = Environment.ProcessPath;
+        if (string.IsNullOrEmpty(exe) || !File.Exists(exe)) return "The restore helper (" + AppBrand.ExeName + ") was not found, so nothing was changed.";
+        return null;
+    }
+
+    /// <summary>
+    /// v2.7: a Windows .reg file that puts every saved original back without YTZStrap (any version, or
+    /// none: double-click it, or "reg import"). Values that did not exist are deleted. The power plan
+    /// cannot be set from a .reg file; the powercfg command for it is written as a comment.
+    /// Only the settings YTZStrap changes are included, and no user or machine name.
+    /// </summary>
+    public static string BuildRegRestoreFile(WindowsSystemBackup backup)
+    {
+        var sb = new StringBuilder();
+        sb.Append("Windows Registry Editor Version 5.00\r\n\r\n");
+        sb.Append("; ").Append(AppBrand.Name).Append(" restore file (").Append(AppBrand.DisplayVersion).Append(", backup format ")
+          .Append(backup.Version.ToString(CultureInfo.InvariantCulture)).Append(").\r\n");
+        sb.Append("; Puts the Windows settings ").Append(AppBrand.Name).Append(" changed back to the values saved before the first change.\r\n");
+        sb.Append("; Settings under HKEY_CURRENT_USER apply to the account that imports this file.\r\n");
+
+        foreach (IGrouping<string, WinRegistryBackupEntry> key in backup.Values
+                     .Where(v => Enum.IsDefined(v.Tweak) && IsSupported(v) && IsKnownTarget(v))
+                     .GroupBy(v => (v.Hive == "CurrentUser" ? "HKEY_CURRENT_USER\\" : "HKEY_LOCAL_MACHINE\\") + v.SubKey, StringComparer.OrdinalIgnoreCase))
+        {
+            sb.Append("\r\n; ").Append(string.Join(", ", key.Select(v => Info(v.Tweak).Title).Distinct())).Append("\r\n");
+            sb.Append('[').Append(key.Key).Append("]\r\n");
+            foreach (WinRegistryBackupEntry v in key)
+            {
+                sb.Append('"').Append(RegEscape(v.Name)).Append("\"=");
+                if (!v.ValueExisted)
+                {
+                    sb.Append("-\r\n");
+                    continue;
+                }
+
+                switch (v.Kind)
+                {
+                    case "DWord":
+                        sb.Append("dword:").Append(uint.Parse(v.Value, CultureInfo.InvariantCulture).ToString("x8", CultureInfo.InvariantCulture));
+                        break;
+                    case "QWord":
+                        sb.Append("hex(b):").Append(string.Join(",", BitConverter.GetBytes(ulong.Parse(v.Value, CultureInfo.InvariantCulture)).Select(b => b.ToString("x2", CultureInfo.InvariantCulture))));
+                        break;
+                    case "ExpandString":
+                        sb.Append("hex(2):").Append(string.Join(",", Encoding.Unicode.GetBytes(v.Value + "\0").Select(b => b.ToString("x2", CultureInfo.InvariantCulture))));
+                        break;
+                    default:
+                        sb.Append('"').Append(RegEscape(v.Value)).Append('"');
+                        break;
+                }
+
+                sb.Append("\r\n");
+            }
+        }
+
+        string? scheme = ValidGuid(backup.OriginalPowerScheme);
+        if (scheme != null)
+        {
+            sb.Append("\r\n; Power plan: run this in a Command Prompt to switch back to your original plan")
+              .Append(string.IsNullOrEmpty(backup.OriginalPowerSchemeName) ? "" : " (" + backup.OriginalPowerSchemeName + ")").Append(":\r\n");
+            sb.Append(";   powercfg /setactive ").Append(scheme).Append("\r\n");
+        }
+
+        sb.Append("\r\n; A restart finishes restoring the scheduler, GPU and network values.\r\n");
+        return sb.ToString();
+    }
+
+    private static string RegEscape(string text) => text.Replace("\\", "\\\\").Replace("\"", "\\\"");
 
     private static void SaveBackup(string dataFolder, WindowsSystemBackup backup)
     {
@@ -613,7 +974,9 @@ public static class WindowsOptimizer
             }
             else
             {
-                if (apply) ApplyElevated(backup, log);
+                // v2.7: "--tweaks=GameMode,Hags,..." (a Gaming Performance profile). Unknown names are ignored.
+                IReadOnlyCollection<WinTweak>? selection = args.Length >= 3 ? ParseSelection(args[2]) : null;
+                if (apply) ApplyElevated(backup, log, selection);
                 else RestoreElevated(backup, log);
                 exitCode = log.Any(l => l.StartsWith("FAIL ", StringComparison.Ordinal)) ? 1 : 0;
             }
@@ -688,10 +1051,17 @@ public static class WindowsOptimizer
         if (e.Hive == "CurrentUser")
         {
             return (e.Tweak == WinTweak.GameDvr && string.Equals(e.SubKey, GameConfigStoreKey, StringComparison.OrdinalIgnoreCase) && e.Name == "GameDVR_Enabled") ||
-                   (e.Tweak == WinTweak.GameDvr && string.Equals(e.SubKey, GameDvrKey, StringComparison.OrdinalIgnoreCase) && e.Name == "AppCaptureEnabled");
+                   (e.Tweak == WinTweak.GameDvr && string.Equals(e.SubKey, GameDvrKey, StringComparison.OrdinalIgnoreCase) && e.Name == "AppCaptureEnabled") ||
+                   // v2.7
+                   (e.Tweak == WinTweak.GameMode && string.Equals(e.SubKey, GameBarKey, StringComparison.OrdinalIgnoreCase) && e.Name == "AutoGameModeEnabled") ||
+                   (e.Tweak == WinTweak.WindowedOptimizations && string.Equals(e.SubKey, UserGpuPreferencesKey, StringComparison.OrdinalIgnoreCase) &&
+                    e.Name == DirectXGlobalSettingsName && e.Kind is "String" or "ExpandString");
         }
 
         if (e.Hive != "LocalMachine") return false;
+
+        if (string.Equals(e.SubKey, GraphicsDriversKey, StringComparison.OrdinalIgnoreCase))
+            return e.Tweak == WinTweak.Hags && e.Name == "HwSchMode"; // v2.7
 
         if (string.Equals(e.SubKey, SystemProfileKey, StringComparison.OrdinalIgnoreCase))
             return e.Tweak == WinTweak.NetworkThrottling && e.Name is "NetworkThrottlingIndex" or "SystemResponsiveness";
@@ -714,16 +1084,49 @@ public static class WindowsOptimizer
                                           string.Equals(v.SubKey, subKey, StringComparison.OrdinalIgnoreCase) &&
                                           string.Equals(v.Name, name, StringComparison.OrdinalIgnoreCase));
 
+    /// <summary>v2.7: the "--tweaks=" argument of a profile apply.</summary>
+    public const string TweaksArgumentPrefix = "--tweaks=";
+
+    public static string SelectionArgument(IEnumerable<WinTweak> tweaks) => TweaksArgumentPrefix + string.Join(",", tweaks.Distinct());
+
+    private static IReadOnlyCollection<WinTweak>? ParseSelection(string argument)
+    {
+        string text = argument.Trim().Trim('"');
+        if (!text.StartsWith(TweaksArgumentPrefix, StringComparison.OrdinalIgnoreCase)) return null;
+
+        var set = new HashSet<WinTweak>();
+        foreach (string name in text[TweaksArgumentPrefix.Length..].Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            if (!int.TryParse(name, out _) && Enum.TryParse(name, ignoreCase: false, out WinTweak tweak) && Enum.IsDefined(tweak)) set.Add(tweak);
+        }
+
+        return set;
+    }
+
     /// <summary>The elevated Apply: each tweak group, then the power plan, each in its own try/catch.
-    /// Writing a value that already has the optimized value is harmless, so a second run is idempotent.</summary>
-    private static void ApplyElevated(WindowsSystemBackup backup, List<string> log)
+    /// Writing a value that already has the optimized value is harmless, so a second run is idempotent.
+    /// v2.7: with a selection (a Gaming Performance profile), the selected settings are applied and
+    /// any other setting YTZStrap changed earlier goes back to its saved original, so the result is
+    /// exactly the profile.</summary>
+    private static void ApplyElevated(WindowsSystemBackup backup, List<string> log, IReadOnlyCollection<WinTweak>? selection = null)
     {
         string? sid = ValidSid(backup.UserSid);
 
         // Never change a value whose original was not backed up exactly.
-        List<RegTarget> targets = BuildTargets()
+        List<RegTarget> targets = BuildTargets(selection, sid)
             .Where(t => FindEntry(backup, t.Hive, t.SubKey, t.Name) is { } e && IsSupported(e))
             .ToList();
+
+        if (selection != null)
+        {
+            // v2.7: settings outside the profile that were changed before go back to their originals.
+            var reverted = new WindowsSystemBackup
+            {
+                UserSid = backup.UserSid,
+                Values = backup.Values.Where(v => !selection.Contains(v.Tweak) && IsSupported(v) && IsKnownTarget(v)).ToList()
+            };
+            if (reverted.Values.Count > 0) RestoreRegistryValues(reverted, log, "REVERTED ");
+        }
 
         foreach (IGrouping<WinTweak, RegTarget> group in targets.GroupBy(t => t.Tweak))
         {
@@ -741,6 +1144,19 @@ public static class WindowsOptimizer
             {
                 log.Add("FAIL " + group.Key + " " + ex.Message);
             }
+        }
+
+        if (selection != null && !selection.Contains(WinTweak.PowerPlan))
+        {
+            // v2.7: a profile without the power plan puts the saved original plan back (if one was saved).
+            string? original = ValidGuid(backup.OriginalPowerScheme);
+            if (original != null && !string.Equals(ActivePowerScheme().Guid, original, StringComparison.OrdinalIgnoreCase))
+            {
+                RunPowerCfg("/setactive " + original, out int back);
+                log.Add(back == 0 ? "REVERTED PowerPlan" : "FAIL PowerPlan powercfg /setactive failed (" + back + ")");
+            }
+
+            return;
         }
 
         try
@@ -772,9 +1188,8 @@ public static class WindowsOptimizer
         }
     }
 
-    /// <summary>The elevated Restore: every known value back (or deleted when it did not exist),
-    /// the original power plan re-activated and a plan that Apply created deleted.</summary>
-    private static void RestoreElevated(WindowsSystemBackup backup, List<string> log)
+    /// <summary>Every known, supported value of the backup back (or deleted when it did not exist), one group at a time.</summary>
+    private static void RestoreRegistryValues(WindowsSystemBackup backup, List<string> log, string okPrefix)
     {
         string? sid = ValidSid(backup.UserSid);
 
@@ -789,13 +1204,20 @@ public static class WindowsOptimizer
                     else DeleteRegistryValue(e.Hive, e.SubKey, sid ?? string.Empty, e.Name, dropEmptyKey: !e.KeyExisted);
                 }
 
-                log.Add("OK " + group.Key);
+                log.Add(okPrefix + group.Key);
             }
             catch (Exception ex)
             {
                 log.Add("FAIL " + group.Key + " " + ex.Message);
             }
         }
+    }
+
+    /// <summary>The elevated Restore: every known value back (or deleted when it did not exist),
+    /// the original power plan re-activated and a plan that Apply created deleted.</summary>
+    private static void RestoreElevated(WindowsSystemBackup backup, List<string> log)
+    {
+        RestoreRegistryValues(backup, log, "OK ");
 
         string? original = ValidGuid(backup.OriginalPowerScheme);
         if (original == null) return;
@@ -826,7 +1248,7 @@ public static class WindowsOptimizer
     private sealed record ElevatedOutcome(bool Ran, bool Cancelled, List<string> Lines, string Error);
 
     /// <summary>Starts this YTZStrap.exe elevated (runas: Windows' UAC prompt) with one of the CLI modes and waits for it.</summary>
-    private static ElevatedOutcome RunElevated(string dataFolder, string modeArgument, string jsonPath)
+    private static ElevatedOutcome RunElevated(string dataFolder, string modeArgument, string jsonPath, string? extraArgument = null)
     {
         string resultPath = Path.Combine(dataFolder, ResultFileName);
         try
@@ -844,7 +1266,7 @@ public static class WindowsOptimizer
             return new ElevatedOutcome(false, false, new List<string>(), "The " + AppBrand.ExeName + " program file was not found.");
         }
 
-        var start = new ProcessStartInfo(exe, modeArgument + " \"" + jsonPath + "\"")
+        var start = new ProcessStartInfo(exe, modeArgument + " \"" + jsonPath + "\"" + (extraArgument != null ? " " + extraArgument : string.Empty))
         {
             UseShellExecute = true,
             Verb = "runas",
@@ -904,7 +1326,7 @@ public static class WindowsOptimizer
                 string rest = f[5..];
                 int space = rest.IndexOf(' ');
                 string id = space < 0 ? rest : rest[..space];
-                string title = Enum.TryParse(id, out WinTweak tweak) ? Tweaks.First(t => t.Id == tweak).Title : id;
+                string title = Enum.TryParse(id, out WinTweak tweak) && Enum.IsDefined(tweak) ? Info(tweak).Title : id;
                 return title + (space < 0 ? "" : " (" + rest[(space + 1)..].Trim() + ")");
             })) + ".";
         }
@@ -920,22 +1342,43 @@ public static class WindowsOptimizer
     /// Backs up the originals, then applies all six tweaks in one elevated run. Safe to call again
     /// and again: saved originals are never overwritten, an existing Ultimate Performance plan is
     /// reused, and every failure comes back as a result instead of an exception.
+    /// v2.7: selection = a Gaming Performance profile's settings (null: the classic six). The backup
+    /// is validated before and after the originals are saved; nothing runs unless every value that
+    /// will change has an exact original and the restore helper exists.
     /// </summary>
-    public static WinOptRunResult Apply(string dataFolder)
+    public static WinOptRunResult Apply(string dataFolder, IReadOnlyCollection<WinTweak>? selection = null)
     {
         try
         {
             WindowsSystemBackup backup;
+            List<RegTarget> targets = BuildTargets(selection);
             try
             {
-                backup = SnapshotOriginals(dataFolder, BuildTargets());
+                // v2.7: a backup that cannot be fully restored is never added to.
+                WinBackupValidation before = ValidateBackup(dataFolder);
+                if (before.Exists && !before.Healthy)
+                {
+                    return new WinOptRunResult(false, false, 0, 0,
+                        "The existing backup failed validation (" + before.Problem + "), so nothing was changed. It is kept in StrapData.");
+                }
+
+                backup = SnapshotOriginals(dataFolder, targets);
             }
             catch (Exception ex)
             {
                 return new WinOptRunResult(false, false, 0, 0, "The backup could not be saved, so nothing was changed: " + ex.Message);
             }
 
-            ElevatedOutcome run = RunElevated(dataFolder, ApplyArgument, BackupPath(dataFolder));
+            // v2.7 Restore Principle: backup exists, a restore path exists, validation passes - or nothing is applied.
+            string? gate = PreApplyCheck(dataFolder, targets);
+            if (gate != null)
+            {
+                if (!backup.Applied) TryDeleteFile(BackupPath(dataFolder));
+                return new WinOptRunResult(false, false, 0, 0, gate);
+            }
+
+            ElevatedOutcome run = RunElevated(dataFolder, ApplyArgument, BackupPath(dataFolder),
+                selection == null ? null : SelectionArgument(selection));
             if (!run.Ran)
             {
                 if (!backup.Applied) TryDeleteFile(BackupPath(dataFolder)); // nothing changed: no stale backup
@@ -957,7 +1400,9 @@ public static class WindowsOptimizer
 
             int ok = run.Lines.Count(l => l.StartsWith("OK ", StringComparison.Ordinal));
             int failed = run.Lines.Count(l => l.StartsWith("FAIL ", StringComparison.Ordinal));
+            int reverted = run.Lines.Count(l => l.StartsWith("REVERTED ", StringComparison.Ordinal));
             string message = run.Error.Length > 0 && ok == 0 ? run.Error : Explain(run.Lines, "optimized");
+            if (reverted > 0) message += " " + reverted + " setting group" + (reverted == 1 ? "" : "s") + " outside the profile went back to your originals.";
             return new WinOptRunResult(true, false, ok, failed, message);
         }
         catch (Exception ex)
@@ -976,6 +1421,12 @@ public static class WindowsOptimizer
             {
                 return new WinOptRunResult(false, false, 0, 0, "The backup file could not be read, so nothing was changed. It is kept in StrapData.");
             }
+
+            // v2.7: validated before restore. Entries that are not a known setting are never written.
+            WinBackupValidation validation = ValidateBackup(dataFolder);
+            string skippedNote = validation.UnknownEntries > 0
+                ? " " + validation.UnknownEntries + " unrecognized saved value" + (validation.UnknownEntries == 1 ? " was" : "s were") + " skipped."
+                : string.Empty;
 
             string jsonPath = BackupPath(dataFolder);
             if (saved == null)
@@ -1012,7 +1463,7 @@ public static class WindowsOptimizer
             if (failed == 0 && done && saved != null) TryDeleteFile(BackupPath(dataFolder));
 
             string message = run.Error.Length > 0 && ok == 0 ? run.Error : Explain(run.Lines, "restored" + (saved == null ? " to Windows' stock values" : " to your originals"));
-            return new WinOptRunResult(true, false, ok, failed, message);
+            return new WinOptRunResult(true, false, ok, failed, message + skippedNote);
         }
         catch (Exception ex)
         {
