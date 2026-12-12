@@ -38,9 +38,9 @@ public static class GamingProfiles
             "Game Mode, game priority and windowed optimizations; power plan and network kept.",
             new[] { WinTweak.GameMode, WinTweak.Mmcss, WinTweak.ForegroundBoost, WinTweak.WindowedOptimizations }),
         new(GamingProfileId.Competitive, "Competitive",
-            "Balanced + performance power plan, no capture, low-latency network.",
+            "Balanced + performance plan, VRR, no capture, low-latency network.",
             new[] { WinTweak.GameMode, WinTweak.Mmcss, WinTweak.ForegroundBoost, WinTweak.WindowedOptimizations,
-                    WinTweak.PowerPlan, WinTweak.GameDvr, WinTweak.NetworkThrottling, WinTweak.Nagle }),
+                    WinTweak.VariableRefreshRate, WinTweak.PowerPlan, WinTweak.GameDvr, WinTweak.NetworkThrottling, WinTweak.Nagle }), // v2.8: + VRR
         new(GamingProfileId.MaximumPerformance, "Maximum Performance",
             "Every setting, including GPU scheduling. Uses more power; best on desktops.",
             WindowsOptimizer.AllTweaks.Select(t => t.Id).ToArray()),
@@ -88,6 +88,7 @@ public static class GamingProfiles
         WinTweak.GameMode => "Game Mode on",
         WinTweak.Hags => "GPU scheduling (HAGS)",
         WinTweak.WindowedOptimizations => "Windowed optimizations",
+        WinTweak.VariableRefreshRate => "Variable refresh rate",
         _ => tweak.ToString()
     };
 }
@@ -129,7 +130,7 @@ public sealed record RestoreHealthRow(string Name, string Status, HealthLevel Le
 public sealed record RestoreHealthReport(IReadOnlyList<RestoreHealthRow> Rows, WinBackupValidation Backup)
 {
     public static readonly RestoreHealthReport Empty = new(Array.Empty<RestoreHealthRow>(),
-        new WinBackupValidation(false, false, 0, 0, 0, 0, 0, false, false, null, string.Empty));
+        new WinBackupValidation(false, false, 0, 0, 0, 0, 0, false, false, null, string.Empty, 0));
 
     /// <summary>True when a restore could not put everything back (shown as a warning everywhere).</summary>
     public bool Compromised => Rows.Any(r => r.Level == HealthLevel.Critical) || !Backup.Healthy;
@@ -172,11 +173,15 @@ public static class RestoreHealthChecker
 
         // GPU optimization backup (the same file; v2.7 entries).
         List<WinTweakStatus> gpuOn = (gpuStates ?? Array.Empty<WinTweakStatus>())
-            .Where(s => s.Optimized && s.Id is WinTweak.Hags or WinTweak.WindowedOptimizations).ToList();
-        if (backup.Exists && backup.Readable && backup.GpuEntries > 0)
+            .Where(s => s.Optimized && s.Id is WinTweak.Hags or WinTweak.WindowedOptimizations or WinTweak.VariableRefreshRate).ToList();
+        if (backup.Exists && backup.Readable && backup.GpuEntries + backup.GraphicsEntries > 0)
         {
-            rows.Add(new RestoreHealthRow("GPU Optimization Backup", "Valid · " + backup.GpuEntries + " value" + (backup.GpuEntries == 1 ? "" : "s"),
-                backup.Healthy ? HealthLevel.Good : HealthLevel.Critical, "Game Mode, GPU scheduling and windowed optimizations are saved before any change."));
+            // v2.8: + Roblox's graphics preference and variable refresh rate.
+            int values = backup.GpuEntries + backup.GraphicsEntries;
+            rows.Add(new RestoreHealthRow("GPU Optimization Backup", (backup.Healthy ? "Valid · " : "Needs attention · ") + values + " value" + (values == 1 ? "" : "s") +
+                                                                     (backup.GraphicsEntries > 0 ? " incl. graphics preference" : string.Empty),
+                backup.Healthy ? HealthLevel.Good : HealthLevel.Critical,
+                "Game Mode, GPU scheduling, windowed optimizations, variable refresh rate and Roblox's graphics preference are saved before any change."));
         }
         else
         {
@@ -219,10 +224,27 @@ public static class RestoreHealthChecker
 // Verification (before / after)
 // =========================================================================
 
-/// <summary>v2.7: the last profile change, measured before and after (kept in the strap settings).</summary>
+/// <summary>
+/// v2.7: the last profile change, measured before and after (kept in the strap settings).
+/// v2.8: every measured change (Kind) is kept in the Verification History; older records have no
+/// Kind and read as a Gaming Profile.
+/// </summary>
 public sealed class GamingVerificationRecord
 {
+    public const string KindProfile = "Gaming Profile";
+    public const string KindWindows = "Windows Optimization";
+    public const string KindFix = "Recommendation Fix";
+    public const string KindGpu = "GPU Change";
+    public const string KindRestore = "Restore";
+
     public DateTime AtUtc { get; set; }
+
+    /// <summary>v2.8: what was changed (KindProfile, KindWindows, KindFix, KindGpu, KindRestore).</summary>
+    public string Kind { get; set; } = KindProfile;
+
+    /// <summary>v2.8: the recommendation a one-click fix answered (empty otherwise).</summary>
+    public string FixId { get; set; } = string.Empty;
+
     public string Profile { get; set; } = string.Empty;
     public int Before { get; set; }
     public int After { get; set; }
@@ -235,6 +257,13 @@ public sealed class GamingVerificationRecord
     public int Improvement => After - Before;
 
     public string ImprovementText => Improvement > 0 ? "+" + Improvement : Improvement < 0 ? "−" + (-Improvement) : "±0";
+
+    public int ReadinessImprovement => ReadinessAfter - ReadinessBefore;
+
+    public string ReadinessImprovementText => ReadinessImprovement > 0 ? "+" + ReadinessImprovement : ReadinessImprovement < 0 ? "−" + (-ReadinessImprovement) : "±0";
+
+    /// <summary>v2.8: the Verification History keeps the newest records only.</summary>
+    public const int HistoryCapacity = 25;
 
     public string Describe() => Profile + ": " + Before + " → " + After + " (" + ImprovementText + "), " + Validated + " of " + Expected + " settings verified" +
                                 (RestartNeeded ? ", restart for the full effect" : string.Empty);
@@ -256,6 +285,13 @@ public sealed class GamingInputs
     public IReadOnlyList<PingReading> RecentPings { get; init; } = Array.Empty<PingReading>();
     public string Region { get; init; } = string.Empty;
     public RestoreHealthReport Restore { get; init; } = RestoreHealthReport.Empty;
+
+    // v2.8 Performance Intelligence (Windows performance counters; null when Windows does not report them).
+    public int? GpuLoadPercent { get; init; }
+    public int? BusiestCorePercent { get; init; }
+    public IReadOnlyList<int> RecentGpuLoads { get; init; } = Array.Empty<int>();
+    public IReadOnlyList<int> RecentCoreLoads { get; init; } = Array.Empty<int>();
+    public DisplayModeInfo? Display { get; init; }
 }
 
 /// <summary>v2.7: one Gaming Performance sample: both scores, their checks, FPS stability and latency.</summary>
@@ -279,6 +315,9 @@ public sealed record GamingReport(
 
     public HealthItem? Get(HealthCheckId id) => Items.FirstOrDefault(i => i.Id == id) ?? ReadinessItems.FirstOrDefault(i => i.Id == id);
 
+    /// <summary>v2.8: limiter detection and FPS diagnostics from the same sample.</summary>
+    public PerformanceInsight Insight { get; init; } = PerformanceInsight.Empty;
+
     public string ToText()
     {
         var sb = new StringBuilder();
@@ -301,6 +340,7 @@ public sealed record GamingReport(
         sb.AppendLine("Latency: " + (Latency.AveragePingMs is int p ? "average " + p + " ms, jitter " + Latency.JitterMs + " ms, loss " + Latency.LossPercent + "%, stability " +
                                      Latency.StabilityScore + ", " + Latency.ConnectionQuality + ", region " + Latency.RegionQuality : Latency.ConnectionQuality));
         sb.AppendLine();
+        sb.AppendLine(Insight.ToText());
         sb.Append(Restore.ToText());
         return sb.ToString();
     }
@@ -346,6 +386,38 @@ public sealed class GamingPerformanceAnalyzer
         {
             _cpu.Enqueue(p);
             while (_cpu.Count > CpuWindow) _cpu.Dequeue();
+        }
+    }
+
+    // v2.8 Performance Intelligence: the GPU 3D load and the busiest core, same window as the CPU load.
+    private readonly Queue<int> _gpu = new();
+    private readonly Queue<int> _core = new();
+
+    public IReadOnlyList<int> RecentGpu
+    {
+        get { lock (_gate) return _gpu.ToList(); }
+    }
+
+    public IReadOnlyList<int> RecentCore
+    {
+        get { lock (_gate) return _core.ToList(); }
+    }
+
+    public void AddPerformanceSample(int? gpuPercent, int? busiestCorePercent)
+    {
+        lock (_gate)
+        {
+            if (gpuPercent is int g)
+            {
+                _gpu.Enqueue(g);
+                while (_gpu.Count > CpuWindow) _gpu.Dequeue();
+            }
+
+            if (busiestCorePercent is int c)
+            {
+                _core.Enqueue(c);
+                while (_core.Count > CpuWindow) _core.Dequeue();
+            }
         }
     }
 
@@ -395,6 +467,9 @@ public sealed class GamingPerformanceAnalyzer
         Add(PreferenceItem(inputs.Gpu));
         Add(SettingItem(HealthCheckId.WindowedOptimizations, "Windowed Game Optimizations", Setting(WinTweak.WindowedOptimizations), 5,
             "Flip-model presentation for windowed and borderless games: lower latency.", "Any profile turns it on."));
+        // v2.8
+        Add(SettingItem(HealthCheckId.VariableRefreshRate, "Variable Refresh Rate", Setting(WinTweak.VariableRefreshRate), 3,
+            "Windows' VRR switch: tear-free frames on a G-SYNC / FreeSync display for games without native VRR.", "One click on Performance Intelligence, or the Graphics page."));
         Add(Reweigh(health.Get(HealthCheckId.AvailableRam), 15, null));
         HealthItem? load = LoadItem(inputs.CpuLoadPercent, inputs.InGame);
         Add(load);
@@ -422,8 +497,11 @@ public sealed class GamingPerformanceAnalyzer
 
         (int stability, List<string> factors) = FrameStabilityOf(health, inputs.RecentCpuLoads, Setting(WinTweak.GameDvr));
 
-        return new GamingReport(nowUtc, score, HealthScore.BandOf(score), readiness, HealthScore.BandOf(readiness), stability, factors,
+        var report = new GamingReport(nowUtc, score, HealthScore.BandOf(score), readiness, HealthScore.BandOf(readiness), stability, factors,
             items, ready, latency, inputs.Gpu, inputs.Settings, inputs.Restore);
+
+        // v2.8: Performance Intelligence on the same measurements.
+        return report with { Insight = PerformanceIntelligence.Analyze(report, inputs) };
     }
 
     /// <summary>
@@ -442,6 +520,7 @@ public sealed class GamingPerformanceAnalyzer
                 HealthCheckId.GameMode => on.Contains(WinTweak.GameMode),
                 HealthCheckId.Hags => on.Contains(WinTweak.Hags),
                 HealthCheckId.WindowedOptimizations => on.Contains(WinTweak.WindowedOptimizations),
+                HealthCheckId.VariableRefreshRate => on.Contains(WinTweak.VariableRefreshRate),
                 HealthCheckId.GpuProfile => on.Contains(WinTweak.Mmcss) && on.Contains(WinTweak.GameDvr),
                 _ => false
             };
@@ -541,7 +620,7 @@ public sealed class GamingPerformanceAnalyzer
                 "Roblox runs on the dedicated GPU.")
             : new HealthItem(HealthCheckId.GraphicsPreference, HealthSectionId.System, "Roblox Graphics Preference", value, HealthLevel.Warning, 5,
                 "On a PC with two GPUs, Windows may run Roblox on the slower integrated one.",
-                "Windows Settings > System > Display > Graphics: set Roblox to High performance.");
+                "Windows & Gaming > Graphics: Apply High Performance (one click, restorable).");
     }
 
     private static HealthItem LoadItem(int? cpu, bool inGame)

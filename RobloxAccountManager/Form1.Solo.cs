@@ -566,15 +566,19 @@ public partial class Form1
 
         try
         {
+            // v2.8 Launch Method: the Standard Roblox Launch starts Roblox's own client as installed.
+            bool standard = RobloxLauncher.StandardLaunch;
+
             // v1.9: the isolated YTZStrap client, cloned / refreshed on a worker first.
-            lblStatus.Text = "Preparing the YTZStrap client…";
-            IsolatedSyncResult sync = await Task.Run(IsolatedClientManager.EnsureSynced);
+            lblStatus.Text = standard ? "Starting Roblox's own client (Standard Roblox Launch)…" : "Preparing the YTZStrap client…";
+            string? player = standard
+                ? await Task.Run(RobloxLauncher.FindVanillaRobloxPlayerBetaPath)
+                : (await Task.Run(IsolatedClientManager.EnsureSynced)).PlayerPath;
             if (IsDisposed) return;
 
             RobloxLauncher.SetPlaceContext(0); // Main context: the Main FastFlags and no place pack.
             InputCoordinator.NotifyClientLaunching(10);
 
-            string? player = sync.PlayerPath;
             if (player != null)
             {
                 using Process? started = Process.Start(new ProcessStartInfo
@@ -588,7 +592,9 @@ public partial class Form1
                 // v1.9: a cookie-less Solo launch is the protected Main client too.
                 if (started != null && IsStrapSoloMode) ProcessTuner.ProtectMainPid(started.Id, "Solo default client");
 
-                lblStatus.Text = "Started the Roblox app with the Single-Account Main FastFlags and Mods.";
+                lblStatus.Text = standard
+                    ? "Started Roblox's own client (Standard Roblox Launch: no " + AppBrand.Name + " FastFlags or mods)."
+                    : "Started the Roblox app with the Single-Account Main FastFlags and Mods.";
                 return;
             }
 

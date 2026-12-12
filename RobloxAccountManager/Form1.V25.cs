@@ -57,6 +57,7 @@ public partial class Form1
         BuildYtzV25MaintenancePage(); // v2.5 Maintenance Suite
         BuildYtzV26HistoryPage();     // v2.6 History (Day / Week / Month)
         BuildYtzV27Pages();           // v2.7 Gaming Performance, GPU & Profiles
+        BuildYtzV28Pages();           // v2.8 Performance Intelligence, Graphics, Launch Method, Privacy & Security
         PolishYtzSidebarCredit();      // v2.5 UI polish
     }
 
@@ -179,7 +180,8 @@ public partial class Form1
             (ClientHealthSnapshot snapshot, HealthHistoryStats stats, RepairAnalytics analytics, IReadOnlyList<RepairHistoryEntry> entries) = YtzDiagnosticsData(now);
             IReadOnlyList<(string Name, string Text)> package = DiagnosticPackage.Build(snapshot, stats, analytics, entries,
                 MaintenanceRecommender.Recommend(snapshot, stats, analytics), YtzSnapshots.List(),
-                IsStrapSoloMode ? "Solo Strap" : "Multi-Alt", now, _ytzGaming.Latest); // v2.7: + Gaming Performance, Backup & Restore Health
+                IsStrapSoloMode ? "Solo Strap" : "Multi-Alt", now, _ytzGaming.Latest,  // v2.7: + Gaming Performance, Backup & Restore Health
+                YtzV28DiagnosticEntries());      // v2.8: + Performance Intelligence, Launch Method, Verification History
 
             using var dialog = new SaveFileDialog
             {

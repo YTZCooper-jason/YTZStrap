@@ -66,7 +66,10 @@ public enum HealthCheckId
     LatencyQuality,
     GpuProfile,
     FrameStability,
-    RestoreCapability
+    RestoreCapability,
+
+    // v2.8 (appended; Gaming Performance Score only)
+    VariableRefreshRate
 }
 
 /// <summary>

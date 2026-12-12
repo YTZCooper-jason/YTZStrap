@@ -194,20 +194,54 @@ public partial class Form1
             return null;
         }
 
-        SetYtzWinOptBusy(true, "Saving your current Windows settings, then waiting for Administrator approval…");
+        SetYtzWinOptBusy(true, "Measuring the score before the change…");
         try
         {
+            // v2.8 Performance Verification: the scores before and after, with snapshots on each side.
+            GamingReport before = await SampleYtzGamingNowAsync();
+            SaveYtzGamingSnapshot("Before Windows Optimization");
+
+            SetYtzWinOptBusy(true, "Saving your current Windows settings, then waiting for Administrator approval…");
             string data = StrapDataFolder;
             WinOptRunResult result = await Task.Run(() => WindowsOptimizer.Apply(data));
             if (IsDisposed) return result;
 
+            GamingVerificationRecord? record = null;
+            if (result.Ran)
+            {
+                SetYtzWinOptBusy(true, "Verifying: reading the settings back and measuring the score after the change…");
+                _ytzHealthMonitor.InvalidateSlowChecks();
+                List<WinTweakStatus> states = await Task.Run(() => WindowsOptimizer.ReadStatus(data));
+                GamingReport after = await SampleYtzGamingNowAsync();
+                SaveYtzGamingSnapshot("After Windows Optimization");
+                if (IsDisposed) return result;
+
+                record = new GamingVerificationRecord
+                {
+                    AtUtc = DateTime.UtcNow,
+                    Kind = GamingVerificationRecord.KindWindows,
+                    Profile = "Windows Optimization",
+                    Before = before.Score,
+                    After = after.Score,
+                    ReadinessBefore = before.Readiness,
+                    ReadinessAfter = after.Readiness,
+                    Validated = states.Count(s => s.Optimized || !s.Available),
+                    Expected = states.Count,
+                    RestartNeeded = true
+                };
+                RecordYtzVerification(record);
+            }
+
             lblStatus.Text = result.Cancelled ? result.Message
-                : result.Ran ? "✓ Windows Optimization: " + result.Message + " Restart Windows for the full effect."
+                : result.Ran ? "✓ Windows Optimization: " + result.Message +
+                               (record != null ? " Gaming Performance " + record.Before + " → " + record.After + " (" + record.ImprovementText + ")." : string.Empty) +
+                               " Restart Windows for the full effect."
                 : "Windows Optimization: " + result.Message;
             lblYtzWinOptNote.Text = result.Ran && result.Failed == 0
                 ? "Optimized. Your original settings are saved in StrapData\\" + WindowsOptimizer.BackupFileName + ". A restart gives the full effect."
                 : result.Message;
             _strapTips?.SetToolTip(lblYtzWinOptNote, lblYtzWinOptNote.Text);
+            if (record != null) ShowYtzVerificationResult(record);
             return result;
         }
         finally

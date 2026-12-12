@@ -692,13 +692,16 @@ public sealed class GpuProfilesControl : GamingDashboardBase
             _lblSummary.SetBounds(S(16), top, checksWidth, StrapFonts.Small.Height + S(4));
             Fit(_lblSummary, _summaryText);
 
+            // v2.8: ten settings, filled column by column (4, 4, 2), so the third column stays clear of the buttons.
             int columnWidth = checksWidth / 3;
-            int checkTop = top + S(26);
+            int rowsPerColumn = (int)Math.Ceiling(_checks.Count / 3.0);
+            int checkTop = top + S(22);
+            int pitch = Math.Min(S(28), (_profileCard.Height - S(10) - checkTop) / Math.Max(1, rowsPerColumn));
             int i = 0;
             foreach (StrapCheckBox check in _checks.Values)
             {
-                int column = i / 3, row = i % 3;
-                check.SetBounds(S(16) + column * columnWidth, checkTop + row * S(28), columnWidth - S(8), S(24));
+                int column = i / rowsPerColumn, row = i % rowsPerColumn;
+                check.SetBounds(S(16) + column * columnWidth, checkTop + row * pitch, columnWidth - S(8), Math.Min(S(24), pitch - S(1)));
                 i++;
             }
 

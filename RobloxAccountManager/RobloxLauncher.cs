@@ -97,6 +97,13 @@ public static partial class RobloxLauncher
     public static string LastLaunchMethod { get; private set; } = string.Empty;
 
     /// <summary>
+    /// v2.8 Launch Method Selection: true = Standard Roblox Launch (start Roblox's own installed
+    /// client; the isolated YTZStrap copy is neither prepared nor started). Set by Form1 from
+    /// StrapSettings.LaunchMethod. False (the default) keeps the Enhanced launch of every earlier version.
+    /// </summary>
+    public static bool StandardLaunch { get; set; }
+
+    /// <summary>
     /// v2.6.1: What EnsureWindowedBoot reported for the most recent client start.
     /// </summary>
     public static string LastWindowedBootNote { get; private set; } = string.Empty;
@@ -1699,7 +1706,8 @@ public static partial class RobloxLauncher
 
         // v1.9: build / refresh the isolated YTZStrap client off the UI thread (once per Roblox
         // version), so the pre-launch hooks and StartClient find it ready.
-        await Task.Run(() => IsolatedClientManager.EnsureSynced()).ConfigureAwait(true);
+        // v2.8: not for the Standard Roblox Launch, which starts Roblox's own client.
+        if (!StandardLaunch) await Task.Run(() => IsolatedClientManager.EnsureSynced()).ConfigureAwait(true);
 
         string ticket = await GetTicketAsync(cookie.Trim(), ticketReferer);
 
@@ -1730,8 +1738,9 @@ public static partial class RobloxLauncher
 
         // v1.9: the isolated YTZStrap client first (the one the pre-launch hooks modded). Only when
         // it cannot be built or started does the untouched stock client start (unmodded).
+        // v2.8: the Standard Roblox Launch starts only Roblox's own (stock) client.
         var candidates = new List<string>();
-        string? isolated = FindRobloxPlayerBetaPath();
+        string? isolated = StandardLaunch ? null : FindRobloxPlayerBetaPath();
         if (isolated != null) candidates.Add(isolated);
         candidates.AddRange(FindVanillaPlayerBetaCandidates());
 
@@ -1780,7 +1789,8 @@ public static partial class RobloxLauncher
                 started?.Dispose();
 
                 LastLaunchMethod = "RobloxPlayerBeta.exe (" + betaExePath + ")" +
-                                   (IsolatedClientManager.IsIsolatedPath(betaExePath) ? " [YTZStrap client]" : " [stock, unmodded]");
+                                   (IsolatedClientManager.IsIsolatedPath(betaExePath) ? " [YTZStrap client]"
+                                       : StandardLaunch ? " [stock, Standard Roblox Launch]" : " [stock, unmodded]");
                 return;
             }
             catch (System.ComponentModel.Win32Exception ex)

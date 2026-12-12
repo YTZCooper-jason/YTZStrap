@@ -1,4 +1,4 @@
-// YTZStrap - Built by YTZ / Cooper_jason. Licensed under GPL-3.0 (see LICENSE).
+﻿// YTZStrap - Built by YTZ / Cooper_jason. Licensed under GPL-3.0 (see LICENSE).
 using System.Globalization;
 using System.Text;
 
@@ -30,10 +30,10 @@ public partial class Form1
     /// <summary>The Gaming Performance analysis (latest report and score history).</summary>
     internal GamingPerformanceAnalyzer YtzGaming => _ytzGaming;
 
-    private bool YtzGamingPageOpen => tabYtzGaming != null && (tabMain.SelectedTab == tabYtzGaming || tabMain.SelectedTab == tabYtzGpuProfiles);
+    private bool YtzGamingPageOpen => tabYtzGaming != null && (tabMain.SelectedTab == tabYtzGaming || tabMain.SelectedTab == tabYtzGpuProfiles || YtzV28GamingPageOpen);
 
     /// <summary>The settings read on every analysis (registry only; the power plan comes from the health sample).</summary>
-    private static readonly WinTweak[] YtzGamingLiveSettings = { WinTweak.GameMode, WinTweak.Hags, WinTweak.WindowedOptimizations, WinTweak.Mmcss, WinTweak.GameDvr };
+    private static readonly WinTweak[] YtzGamingLiveSettings = { WinTweak.GameMode, WinTweak.Hags, WinTweak.WindowedOptimizations, WinTweak.VariableRefreshRate, WinTweak.Mmcss, WinTweak.GameDvr };
 
     private void BuildYtzV27Pages()
     {
@@ -148,6 +148,10 @@ public partial class Form1
                 int? cpu = SystemMonitor.SampleCpuLoadPercent();
                 _ytzGaming.AddCpuSample(cpu);
 
+                // v2.8: GPU 3D-engine load and the busiest core (Windows performance counters) for limiter detection.
+                (int? gpuLoad, int? busiestCore) = SystemMonitor.SamplePerformanceCounters();
+                _ytzGaming.AddPerformanceSample(gpuLoad, busiestCore);
+
                 var settings = WindowsOptimizer.ReadStatus(data, YtzGamingLiveSettings);
                 if (snapshot.Get(HealthCheckId.PowerPlan) is { } power && power.Level != HealthLevel.NotApplicable)
                 {
@@ -161,6 +165,11 @@ public partial class Form1
                     Settings = settings,
                     CpuLoadPercent = cpu,
                     RecentCpuLoads = _ytzGaming.RecentCpu,
+                    GpuLoadPercent = gpuLoad,
+                    BusiestCorePercent = busiestCore,
+                    RecentGpuLoads = _ytzGaming.RecentGpu,
+                    RecentCoreLoads = _ytzGaming.RecentCore,
+                    Display = SystemMonitor.ReadDisplayMode(),
                     InGame = inGame,
                     RecentPings = pings,
                     Region = region,
@@ -218,6 +227,7 @@ public partial class Form1
             ytzGamingView.ShowReport(report, history, _strapSettings.LastGamingVerification, recommendations, now);
             ytzGpuProfilesView.ShowReport(report, now);
             ShowYtzGamingProfile();
+            ShowYtzV28(); // v2.8: Intelligence and Graphics pages
         }
         catch (Exception ex)
         {
@@ -357,6 +367,7 @@ public partial class Form1
             var record = new GamingVerificationRecord
             {
                 AtUtc = DateTime.UtcNow,
+                Kind = GamingVerificationRecord.KindProfile,
                 Profile = profile.Name,
                 Before = before.Score,
                 After = after.Score,
@@ -366,14 +377,12 @@ public partial class Form1
                 Expected = profile.Tweaks.Count,
                 RestartNeeded = profile.NeedsRestart
             };
-            _strapSettings.LastGamingVerification = record;
-            SaveStrapSettings();
-
-            ytzGpuProfilesView.ShowVerification(record);
+            RecordYtzVerification(record); // v2.8: Verification History (also the v2.7 last verification)
             ShowYtzGaming();
             lblStatus.Text = (result.Failed == 0 && validated == profile.Tweaks.Count ? "✓ " : "") + profile.Name + " applied: Gaming Performance " +
                              record.Before + " → " + record.After + " (" + record.ImprovementText + "), " + validated + "/" + profile.Tweaks.Count + " settings verified. " +
                              result.Message + (profile.NeedsRestart ? " Restart Windows for the full effect." : string.Empty);
+            ShowYtzVerificationResult(record);
         }
         finally
         {

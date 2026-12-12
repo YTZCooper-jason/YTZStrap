@@ -379,14 +379,14 @@ public sealed class WhatsNewDialog : StrapDialogBase
 {
     public static readonly IReadOnlyList<(string Title, string Text)> Highlights = new[]
     {
-        // v2.7 highlights: the Gaming Performance & GPU Optimization Suite (with the v2.6 essentials).
-        ("Gaming Performance", "Windows & Gaming > Gaming Performance: performance and readiness scores, FPS stability, latency and history."),
-        ("GPU Detection", "NVIDIA, AMD and Intel: model, driver version and age, dedicated and shared VRAM, Roblox's graphics preference."),
-        ("Gaming Profiles", "Balanced, Competitive, Maximum Performance, Streaming or Custom: backed up, validated and measured before and after."),
-        ("Recommendations", "Game Mode, GPU scheduling, power plan, driver age, memory and load, each with its severity and expected gain."),
-        ("Backup & Restore Health", "Every backup is checked, older backups are migrated, and a .reg restore file works without " + AppBrand.Name + "."),
-        ("FPS Unlocker Retired", "The FastFlag FPS unlocker is gone: the FPS cap now uses Roblox's own Maximum Frame Rate setting."),
-        ("History & Diagnostics (v2.6)", "Day / Week / Month trends, recommendations with score impact, and the scrubbed diagnostic package.")
+        // v2.8 highlights: Performance Intelligence & User Trust (with the v2.7 essentials).
+        ("Performance Intelligence", "Windows & Gaming > Intelligence: scores, the likely limiter (CPU, GPU, memory, latency) and FPS diagnostics."),
+        ("One-Click Fixes", "Apply Fix on a recommendation: backed up, applied, read back and re-scored. Fix All Supported does them in one run."),
+        ("Graphics Preference Manager", "Windows & Gaming > Graphics: run Roblox on the dedicated GPU, validate it or restore the original assignment."),
+        ("Performance Verification", "Every optimization, profile, fix and GPU change shows the scores before and after, kept in a history."),
+        ("Launch Method", "Appearance > Launch Method: " + AppBrand.Name + " Enhanced Launch (recommended) or the Standard Roblox Launch."),
+        ("Privacy & Security", "About > Privacy & Security: what " + AppBrand.Name + " accesses, why, what is stored and what never is."),
+        ("Gaming Suite (v2.7)", "Gaming Performance, GPU detection, Gaming Profiles and Backup & Restore Health, all still restorable.")
     };
 
     /// <summary>

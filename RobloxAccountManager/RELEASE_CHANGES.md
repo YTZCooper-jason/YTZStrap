@@ -1,39 +1,49 @@
-## What's new in v2.7
+## What's new in v2.8
 
-v2.7 turns YTZStrap from a Windows Optimization Suite into a **Windows + Gaming Performance Suite**. Every optimization can be measured, validated and undone, and nothing in Roblox is read, patched, injected or changed.
+v2.8 is the **Performance Intelligence & User Trust Update**. YTZStrap now explains *why* a PC performs the way it does, fixes what it can in one click, and proves every change with a measurement. Every optimization is still backed up, validated and reversible, and nothing in Roblox is read, patched, injected or changed.
 
-### Windows & Gaming
-- The **Windows Optimization** section is now **Windows & Gaming**, with three pages: **Windows Optimization**, **Gaming Performance** and **GPU & Profiles**. It works in both Solo Strap and Multi-Alt.
+### Performance Intelligence
+- New page **Windows & Gaming > Intelligence**: the Gaming Performance Score, Gaming Readiness, the likely performance limiter, latency quality, FPS diagnostics, actionable recommendations and the Verification History on one screen. It reuses the existing health sampling and scoring; no new background work was added.
+- The **Windows & Gaming** sub-navigation is now **Windows · Gaming · Intelligence · GPU & Profiles · Graphics**.
 
-### Gaming Performance
-- **Gaming Performance Score** (0-100, the same bands as the Health Score), based on the power plan, Game Mode, hardware-accelerated GPU scheduling (HAGS), driver age, the GPU profile, Roblox's graphics preference, windowed game optimizations, free memory, background CPU load and latency quality.
-- **Gaming Readiness Score**: whether the PC is ready to play right now (memory, background load, network, Roblox installed, driver and restore capability).
-- **FPS Stability Analysis**: the system factors that cause frame-time spikes (CPU load swings, memory pressure, a power-saving plan, a coarse timer, background capture). YTZStrap never reads Roblox's frames.
-- **Latency Analysis**: average ping, jitter, packet loss, a stability score, connection quality and region quality, from the existing 5-second live ping.
-- **Score History** for the last hour. Saved snapshots now also keep the Gaming Performance and Readiness scores.
-- **Recommendations** for Game Mode off, HAGS off, a power plan mismatch, an outdated driver, an unoptimized GPU profile, memory pressure, background load and an unstable connection. Each one shows its severity, what it affects and its expected gain in points.
+### Performance Limiter Detection
+- Shows whether the PC is most likely **CPU Limited**, **GPU Limited**, **Memory Limited**, **Latency Limited**, **Engine Limited** or **Balanced**, with the cause, a confidence level and suggested actions.
+- Uses Windows-side measurements only: CPU load and the busiest core, GPU 3D-engine load (Windows performance counters), memory pressure and the live ping. Roblox's memory is never inspected.
 
-### GPU Detection
-- Detects **NVIDIA, AMD and Intel** GPUs and shows the model, the driver version (with NVIDIA's own numbering), the driver's age, dedicated and shared VRAM, and Roblox's Windows graphics preference.
-- Read only, using DXGI and the driver registry. No extra components are installed.
+### FPS Diagnostics
+- **FPS Potential**, **FPS Stability**, **Limiting Factors**, **System Impact** and **Performance Confidence**, estimated from CPU and GPU headroom, memory pressure, the display's refresh rate and resolution, and system state. YTZStrap never reads Roblox's frames.
 
-### Gaming Performance Profiles
-- **Balanced**, **Competitive**, **Maximum Performance**, **Streaming** and **Custom** (you tick the settings).
-- New Windows settings: **Game Mode**, **hardware-accelerated GPU scheduling** and **optimizations for windowed games**, next to the six existing Windows optimizations.
-- Each profile shows what it changes and its expected impact before you apply it.
-- **Applying is backed up and validated.** Your current values are saved first and the backup is checked. Nothing changes unless every value has an exact saved original. Windows asks for Administrator approval once.
-- **Performance Verification**: the score is measured before and after, with a snapshot on each side (for example Before 74, After 91, Improvement +17). Every setting is read back and counted as verified.
-- **Validate** reads the profile back from Windows and checks the backup, without changing anything. **Restore Originals** puts every setting back.
+### One-Click Recommendation Fixes
+- Recommendations that YTZStrap can fix now have an **Apply Fix** button: Game Mode, hardware-accelerated GPU scheduling (HAGS), the power plan, the GPU profile, windowed game optimizations, variable refresh rate and Roblox's graphics preference.
+- **Fix All Supported** applies every supported Windows setting in one run (one Administrator prompt at most).
+- Each fix: your current values are saved and the backup validated, the change is applied (UAC only when Windows needs it), read back, and the score is recalculated. Fixes only add the one setting; nothing else is changed or reverted.
+- Each recommendation shows its **estimated gain**, the **subsystem** it affects, its **status**, the **validation result** and an explanation of its impact.
 
-### Backup & Restore Health
-- New checks for the **Windows Optimization backup**, the **GPU optimization backup**, the **snapshot store** and the **repair history**. A warning appears when restoring is compromised.
-- **Backups are migrated forward.** An older backup is converted once to the new format, and the original file is kept beside it. A future version never invalidates an earlier backup.
-- **Restore without YTZStrap.** **Export Restore File** saves a standard Windows `.reg` file that puts your original values back with any version of YTZStrap, or none.
-- The diagnostic package now includes `Gaming-Performance.txt` and `Backup-Restore-Health.txt`, scrubbed like the rest.
+### Graphics Preference Manager
+- New page **Windows & Gaming > Graphics**: the detected GPUs (integrated and dedicated), Roblox's current assignment, the recommended one and its status.
+- **Apply High Performance**, **Apply System Default**, **Validate Assignment** and **Restore Original Assignment** for both YTZStrap's Roblox client and the stock client. No Administrator prompt is needed.
+- The original assignment is saved before any change and restored exactly (including "not configured").
 
-### FPS unlocker retired
-- The FastFlag FPS unlocker (`DFIntTaskSchedulerTargetFps`) is retired, because Roblox no longer honors it reliably and it cannot be measured. The flag is no longer written, and it is removed from existing profiles. Your FPS cap is kept.
-- The FPS cap now uses only Roblox's own **Maximum Frame Rate** setting: 60, 75, 120, 144, 165 or 240.
+### GPU Profile Expansion
+- New supported setting: **Variable Refresh Rate for Games** (Windows' VRR optimization). It is backed up, validated and restorable like every other setting, and it is part of the Competitive and Maximum Performance profiles.
+- The **GPU Optimizations** card on the Graphics page turns each GPU setting on by itself, measured before and after. No driver is patched and no binary is modified.
 
-### Privacy
-- GPU, driver and latency details hold no user names, paths or IP addresses. The Roblox path in Windows' graphics preference is never shown or stored. Server regions are shown by name only.
+### Performance Verification
+- After a **Windows Optimization**, a **Gaming Profile**, a **recommendation fix** or a **GPU change**, YTZStrap shows the Gaming and Readiness scores **Before**, **After** and the **Improvement** automatically.
+- The last 25 measurements are kept in the **Verification History**.
+
+### Launch Method
+- New page **Appearance > Launch Method**: **YTZStrap Enhanced Launch (Recommended)**, the behavior of every earlier version, or **Standard Roblox Launch**, which starts Roblox's own installed client.
+- Shows the current method, its impact, and a **Feature Compatibility** table (what each method keeps). **Validate** checks that the method can start Roblox; **Restore Default** switches back.
+- The choice is saved in StrapData (included in Config Backup) and in the diagnostic package.
+
+### Privacy & Security
+- New page **About > Privacy & Security**: what YTZStrap accesses and why, what it stores (and how it is encrypted), what it never stores or sends, how account cookies are used for authentication, and how diagnostics, backups and reports are handled.
+
+### Backup & Restore compatibility
+- The Windows backup format moves to version 3. Older backups are migrated forward once and the original file is kept beside it; a v2.7 backup restores unchanged.
+- Roblox's graphics preference is now backed up. Its paths are stored as `%LOCALAPPDATA%` / `%USERPROFILE%` tokens, never with a user name. The exported `.reg` restore file does not include them.
+- Variable refresh rate shares Windows' DirectX value with windowed optimizations, so its backup is readable by v2.7 too.
+
+### Diagnostics
+- The diagnostic package now includes `Performance-Intelligence.txt`, `Launch-Method.txt` and `Verification-History.txt`, scrubbed like the rest.

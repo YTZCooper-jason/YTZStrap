@@ -149,6 +149,15 @@ public sealed class StrapSettings
     public List<string> GamingCustomTweaks { get; set; } = GamingProfiles.CustomDefault.Select(t => t.ToString()).ToList();
     public GamingVerificationRecord? LastGamingVerification { get; set; }
 
+    // v2.8: every measured change (profiles, Windows Optimization, one-click fixes, GPU changes), newest first.
+    public List<GamingVerificationRecord> GamingVerificationHistory { get; set; } = new();
+
+    // v2.8: show the before / after result in a window after each change (the result is always recorded).
+    public bool ShowVerificationResults { get; set; } = true;
+
+    // v2.8: "Enhanced" (YTZStrap's isolated client, the default) or "Standard" (Roblox's own client and launch flow).
+    public string LaunchMethod { get; set; } = RobloxAccountManager.LaunchMethods.Enhanced;
+
     private static readonly JsonSerializerOptions Options = new() { WriteIndented = true };
 
     /// <summary>
@@ -224,6 +233,21 @@ public sealed class StrapSettings
         GamingProfile = GamingProfiles.Parse(GamingProfile).ToString();
         GamingCustomTweaks = GamingProfiles.ParseTweaks(GamingCustomTweaks).Select(t => t.ToString()).ToList();
         if (LastGamingVerification is { } v && (v.AtUtc == default || v.AtUtc > DateTime.UtcNow.AddDays(1))) LastGamingVerification = null;
+
+        // v2.8: the v2.7 record seeds the history once; damaged entries are dropped.
+        GamingVerificationHistory = GamingVerificationHistory
+            .Where(r => r != null && r.AtUtc != default && r.AtUtc <= DateTime.UtcNow.AddDays(1))
+            .ToList();
+        if (GamingVerificationHistory.Count == 0 && LastGamingVerification != null) GamingVerificationHistory.Add(LastGamingVerification);
+        foreach (GamingVerificationRecord r in GamingVerificationHistory)
+        {
+            r.Kind = string.IsNullOrWhiteSpace(r.Kind) ? GamingVerificationRecord.KindProfile : r.Kind;
+            r.FixId ??= string.Empty;
+            r.Profile ??= string.Empty;
+        }
+
+        GamingVerificationHistory = GamingVerificationHistory.OrderByDescending(r => r.AtUtc).Take(GamingVerificationRecord.HistoryCapacity).ToList();
+        LaunchMethod = RobloxAccountManager.LaunchMethods.Parse(LaunchMethod);
     }
 
     public bool Save(string path)
@@ -836,6 +860,7 @@ public partial class Form1
         var appearance = new StrapSection("Appearance", "Accent color, density, tray and the bootstrapper", "");
         appearance.SoloOrder = 4;
         appearance.Pages.Add(("Appearance", tabStrapAppearance));
+        appearance.Pages.Add(("Launch Method", tabYtzLaunchMethod)); // v2.8
 
         // Phase 2 sections are appended, so the indices used above (for example
         // NavigateStrapPage(3, 1)) and a saved LastSection keep their meaning.
@@ -851,6 +876,7 @@ public partial class Form1
         about.Pages.Add(("About", tabStrapAbout));
         about.Pages.Add(("Updates & Install", tabStrapUpdates)); // v1.3
         about.Pages.Add(("License", tabStrapLicense));           // v1.3
+        about.Pages.Add(("Privacy & Security", tabYtzPrivacy));  // v2.8
 
         _strapSections.Add(accounts);
         _strapSections.Add(engine);
@@ -905,9 +931,12 @@ public partial class Form1
             SoloOrder = 2,
             MultiOrder = 25 // Performance is index 2 (20)
         };
-        windows.Pages.Add(("Windows Optimization", tabYtzWinOpt));
-        windows.Pages.Add(("Gaming Performance", tabYtzGaming)); // v2.7
+        // v2.8: five pages; the sub-navigation labels are short so all five fit in full.
+        windows.Pages.Add(("Windows", tabYtzWinOpt));
+        windows.Pages.Add(("Gaming", tabYtzGaming));             // v2.7
+        windows.Pages.Add(("Intelligence", tabYtzIntelligence)); // v2.8 Performance Intelligence
         windows.Pages.Add(("GPU & Profiles", tabYtzGpuProfiles)); // v2.7
+        windows.Pages.Add(("Graphics", tabYtzGraphics));         // v2.8 Graphics Preference Manager
         _strapSections.Add(windows);
 
         // v2.3 (appended: index 12): Health Dashboard, in both modes. Solo Strap: right under
@@ -2715,6 +2744,7 @@ public partial class Form1
         ReapplyYtzMaintenanceChrome(); // v2.5: Maintenance
         ReapplyYtzHistoryChrome();     // v2.6: History
         ReapplyYtzGamingChrome();      // v2.7: Gaming Performance, GPU & Profiles
+        ReapplyYtzV28Chrome();         // v2.8: Intelligence, Graphics, Launch Method, Privacy & Security
 
         pnlStrapSidebar.Invalidate(true);
         pnlStrapHeader.Invalidate(true);

@@ -71,9 +71,11 @@ public partial class Form1
                         if (page == tabYtzMaintenance) await WaitForYtzMaintenanceSampleAsync(); // v2.5
                         if (page == tabYtzHistory) await WaitForYtzHistorySampleAsync(); // v2.6
                         if (page == tabYtzGaming || page == tabYtzGpuProfiles) await WaitForYtzGamingSampleAsync(); // v2.7
+                        await WaitForYtzV28PageAsync(page); // v2.8: Intelligence, Graphics, Launch Method
                         string name = (mode == AppModeSolo ? "Solo" : "MultiAlt") + " - " + _strapSections[s].Title + " - " + _strapSections[s].Pages[p].Label;
                         List<string> found = AuditYtzPage(page);
                         if (page == tabYtzWinOpt) found.AddRange(AuditYtzWinOptButtonLabels()); // v2.2: both labels fit
+                        found.AddRange(AuditYtzSubNav()); // v2.8: every sub-navigation label in full
 
                         string file = Path.Combine(folder, SafeYtzFileName(name) + ".png");
                         using (var shot = new Bitmap(Width, Height))
@@ -199,6 +201,7 @@ public partial class Form1
         problems += await Check(new SquadRoutinesDialog(SquadRoutineManager.Templates(), new[] { "Farm", "Main" }, DescribeYtzRoutineGroup), "Window - Squad Routines");
         problems += await Check(new WhatsNewDialog(AppBrand.Version), "Window - What's New");
         problems += await Check(new WhatsNewDialog(AppBrand.Version, welcome: true), "Window - Welcome"); // v2.6 first run
+        problems += await Check(YtzDemoVerificationDialog(), "Window - Performance Verification"); // v2.8 (demo values)
 
         // v1.9: the Per-Game Profiles editor, on an empty scratch manager (nothing is read or saved).
         var demoProfiles = new GameProfileManager(Path.Combine(folder, "demo-game-profiles"));

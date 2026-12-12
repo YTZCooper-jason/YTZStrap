@@ -29,7 +29,24 @@ public enum WinTweak
     // v2.7 (GPU & graphics; never reorder: stored as numbers in windows_system_backup.json)
     GameMode,
     Hags,
-    WindowedOptimizations
+    WindowedOptimizations,
+
+    // v2.8 (GPU; appended, never reorder). Shares the DirectX global settings value with
+    // WindowedOptimizations, which is backed up once under that tweak, so a v2.7 build can still
+    // restore a v2.8 backup.
+    VariableRefreshRate
+}
+
+/// <summary>
+/// v2.8: Roblox's per-app graphics preference as it was before YTZStrap changed it. PathToken is the
+/// exe path with %LOCALAPPDATA% / %USERPROFILE% in place of the profile folder, so the backup never
+/// holds a user name; it is expanded again on restore.
+/// </summary>
+public sealed class GraphicsPreferenceBackupEntry
+{
+    public string PathToken { get; set; } = string.Empty;
+    public bool ValueExisted { get; set; }
+    public string Value { get; set; } = string.Empty;
 }
 
 /// <summary>v2.7: what the backup file says about restore capability (checked before every apply and restore).</summary>
@@ -44,7 +61,8 @@ public sealed record WinBackupValidation(
     bool HasPowerPlan,
     bool Applied,
     DateTime? LastAppliedUtc,
-    string Problem)
+    string Problem,
+    int GraphicsEntries = 0)
 {
     /// <summary>True when there is nothing to restore, or every entry can be put back.</summary>
     public bool Healthy => !Exists || (Readable && UnknownEntries == 0 && Problem.Length == 0);
@@ -73,7 +91,7 @@ public sealed class WinRegistryBackupEntry
 
 public sealed class WindowsSystemBackup
 {
-    /// <summary>v2.7: 2. Version 1 files (v2.1-v2.6) load unchanged: the format only gained optional fields.</summary>
+    /// <summary>v2.7: 2. v2.8: 3. Version 1 and 2 files (v2.1-v2.7) load unchanged: the format only gained optional fields.</summary>
     public int Version { get; set; } = WindowsOptimizer.BackupFormatVersion;
     public DateTime CreatedUtc { get; set; }
     public string UserSid { get; set; } = string.Empty;
@@ -86,6 +104,9 @@ public sealed class WindowsSystemBackup
     public DateTime? LastAppliedUtc { get; set; }
 
     public List<WinRegistryBackupEntry> Values { get; set; } = new();
+
+    /// <summary>v2.8: Roblox's graphics preference originals (absent in older files).</summary>
+    public List<GraphicsPreferenceBackupEntry> GraphicsPreferences { get; set; } = new();
 }
 
 /// <summary>
@@ -123,9 +144,11 @@ public static class WindowsOptimizer
     public const string UserGpuPreferencesKey = @"Software\Microsoft\DirectX\UserGpuPreferences";
     public const string DirectXGlobalSettingsName = "DirectXUserGlobalSettings";
     private const string SwapEffectSetting = "SwapEffectUpgradeEnable";
+    private const string VrrSetting = "VRROptimizeEnable"; // v2.8: Settings > Display > Graphics > Variable refresh rate
+    public const string GpuPreferenceSetting = "GpuPreference";
 
-    /// <summary>v2.7: the backup file format this version writes (1: v2.1-v2.6).</summary>
-    public const int BackupFormatVersion = 2;
+    /// <summary>v2.7: the backup file format this version writes (1: v2.1-v2.6, 2: v2.7, 3: v2.8 graphics preferences).</summary>
+    public const int BackupFormatVersion = 3;
 
     public const string HighPerformanceScheme = "8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c";
     public const string UltimatePerformanceTemplate = "e9a42b02-d5df-448d-aa00-03f14749eb61";
@@ -166,7 +189,10 @@ public static class WindowsOptimizer
             "The GPU schedules its own work instead of the CPU doing it, which lowers frame latency on supported GPUs and drivers. Takes effect after a restart."),
         new WinTweakInfo(WinTweak.WindowedOptimizations, "Optimizations for Windowed Games",
             "SwapEffectUpgradeEnable = 1 (your account)",
-            "Windowed and borderless games use the flip presentation model: lower latency, and variable refresh rate works without exclusive full screen.")
+            "Windowed and borderless games use the flip presentation model: lower latency, and variable refresh rate works without exclusive full screen."),
+        new WinTweakInfo(WinTweak.VariableRefreshRate, "Variable Refresh Rate for Games",
+            "VRROptimizeEnable = 1 (your account)",
+            "Windows' own Variable refresh rate switch: on a G-SYNC / FreeSync display, games without native VRR support still get tear-free, lower-latency frames.")
     };
 
     /// <summary>v2.7: every setting YTZStrap can change (the six classic tweaks first).</summary>
@@ -204,7 +230,13 @@ public static class WindowsOptimizer
     /// elevated helper, the signed-in user's SID, so a CurrentUser value that is merged (the
     /// DirectX global settings string) is read from that user's hive, not the approving admin's.
     /// </summary>
-    private static List<RegTarget> BuildTargets(IEnumerable<WinTweak>? tweaks = null, string? sid = null)
+    /// <remarks>
+    /// v2.8: windowed optimizations and variable refresh rate are two settings inside the same
+    /// DirectX value, so they become one target (backed up as WindowedOptimizations, which every
+    /// v2.7+ build can restore). directXBase: the string to merge into instead of the current value
+    /// (a profile apply merges into the saved original, so a setting outside the profile goes back).
+    /// </remarks>
+    private static List<RegTarget> BuildTargets(IEnumerable<WinTweak>? tweaks = null, string? sid = null, string? directXBase = null, bool useDirectXBase = false)
     {
         var wanted = new HashSet<WinTweak>(tweaks ?? ClassicTweaks);
         var list = new List<RegTarget>
@@ -241,16 +273,21 @@ public static class WindowsOptimizer
             list.Add(new(WinTweak.Hags, "LocalMachine", GraphicsDriversKey, "HwSchMode", "DWord", "2"));
         }
 
-        if (wanted.Contains(WinTweak.WindowedOptimizations))
+        bool windowed = wanted.Contains(WinTweak.WindowedOptimizations);
+        bool vrr = wanted.Contains(WinTweak.VariableRefreshRate) && VrrAvailable();
+        if (windowed || vrr)
         {
-            string? current = sid != null
-                ? ReadUserValue(sid, UserGpuPreferencesKey, DirectXGlobalSettingsName)
-                : Read("CurrentUser", UserGpuPreferencesKey, DirectXGlobalSettingsName);
-            list.Add(new(WinTweak.WindowedOptimizations, "CurrentUser", UserGpuPreferencesKey, DirectXGlobalSettingsName, "String",
-                MergeDirectXSetting(current, SwapEffectSetting, "1")));
+            string? current = useDirectXBase ? directXBase
+                : sid != null
+                    ? ReadUserValue(sid, UserGpuPreferencesKey, DirectXGlobalSettingsName)
+                    : Read("CurrentUser", UserGpuPreferencesKey, DirectXGlobalSettingsName);
+            string merged = current ?? string.Empty;
+            if (windowed) merged = MergeDirectXSetting(merged, SwapEffectSetting, "1");
+            if (vrr) merged = MergeDirectXSetting(merged, VrrSetting, "1");
+            list.Add(new(WinTweak.WindowedOptimizations, "CurrentUser", UserGpuPreferencesKey, DirectXGlobalSettingsName, "String", merged));
         }
 
-        return list.Where(t => wanted.Contains(t.Tweak)).ToList();
+        return list.Where(t => wanted.Contains(t.Tweak) || (t.Tweak == WinTweak.WindowedOptimizations && (windowed || vrr))).ToList();
     }
 
     /// <summary>v2.7: HAGS can be switched on Windows 10 2004 (build 19041) and later, where the GraphicsDrivers key exists.</summary>
@@ -268,6 +305,9 @@ public static class WindowsOptimizer
             return false;
         }
     }
+
+    /// <summary>v2.8: Windows' Variable refresh rate switch exists on Windows 10 1903 (build 18362) and later.</summary>
+    public static bool VrrAvailable() => Environment.OSVersion.Version.Build >= 18362;
 
     /// <summary>
     /// v2.7: "A=1;B=0;" with name set to value; every other setting in the string is kept in its
@@ -465,6 +505,20 @@ public static class WindowsOptimizer
                 string? swap = DirectXSetting(Read("CurrentUser", UserGpuPreferencesKey, DirectXGlobalSettingsName), SwapEffectSetting);
                 result.Add(new WinTweakStatus(info.Id, swap == "1", false, true,
                     "Now: windowed optimizations " + (swap == "1" ? "on" : swap == "0" ? "off" : "Windows default (not set)")));
+                continue;
+            }
+
+            if (info.Id == WinTweak.VariableRefreshRate)
+            {
+                if (!VrrAvailable())
+                {
+                    result.Add(new WinTweakStatus(info.Id, false, false, false, "Not available on this Windows version"));
+                    continue;
+                }
+
+                string? on = DirectXSetting(Read("CurrentUser", UserGpuPreferencesKey, DirectXGlobalSettingsName), VrrSetting);
+                result.Add(new WinTweakStatus(info.Id, on == "1", false, true,
+                    "Now: variable refresh rate " + (on == "1" ? "on" : on == "0" ? "off" : "Windows default (not set)")));
                 continue;
             }
 
@@ -672,6 +726,10 @@ public static class WindowsOptimizer
         }
 
         backup.UserSid ??= string.Empty;
+        backup.GraphicsPreferences = (backup.GraphicsPreferences ?? new List<GraphicsPreferenceBackupEntry>())
+            .Where(g => g != null && !string.IsNullOrWhiteSpace(g.PathToken))
+            .ToList();
+        foreach (GraphicsPreferenceBackupEntry g in backup.GraphicsPreferences) g.Value ??= string.Empty;
         if (backup.Version < BackupFormatVersion) backup.Version = BackupFormatVersion;
         return backup;
     }
@@ -724,16 +782,20 @@ public static class WindowsOptimizer
 
         int restorable = backup.Values.Count(v => Enum.IsDefined(v.Tweak) && IsSupported(v) && IsKnownTarget(v));
         int unknown = backup.Values.Count - restorable;
-        int gpu = backup.Values.Count(v => v.Tweak is WinTweak.GameMode or WinTweak.Hags or WinTweak.WindowedOptimizations);
+        int gpu = backup.Values.Count(v => v.Tweak is WinTweak.GameMode or WinTweak.Hags or WinTweak.WindowedOptimizations or WinTweak.VariableRefreshRate);
         bool power = ValidGuid(backup.OriginalPowerScheme) != null;
+        int graphics = backup.GraphicsPreferences.Count;
+        int badGraphics = backup.GraphicsPreferences.Count(g => ExpandPathToken(g.PathToken) == null);
         string problem = unknown > 0
             ? unknown + " saved value" + (unknown == 1 ? " is" : "s are") + " not a setting " + AppBrand.Name + " can restore"
             : backup.Values.Any(v => v.Hive == "CurrentUser") && backup.UserSid.Length > 0 && ValidSid(backup.UserSid) == null
                 ? "the saved account id is damaged"
-                : string.Empty;
+                : badGraphics > 0
+                    ? badGraphics + " saved graphics preference" + (badGraphics == 1 ? " is" : "s are") + " damaged"
+                    : string.Empty;
 
         return new WinBackupValidation(true, true, version, backup.Values.Count, restorable, unknown, gpu, power, backup.Applied,
-            backup.Applied ? backup.LastAppliedUtc ?? backup.CreatedUtc : null, problem);
+            backup.Applied ? backup.LastAppliedUtc ?? backup.CreatedUtc : null, problem, graphics);
     }
 
     /// <summary>v2.7: null when an apply may run; otherwise why not (nothing is changed).</summary>
@@ -808,6 +870,14 @@ public static class WindowsOptimizer
             sb.Append("\r\n; Power plan: run this in a Command Prompt to switch back to your original plan")
               .Append(string.IsNullOrEmpty(backup.OriginalPowerSchemeName) ? "" : " (" + backup.OriginalPowerSchemeName + ")").Append(":\r\n");
             sb.Append(";   powercfg /setactive ").Append(scheme).Append("\r\n");
+        }
+
+        if (backup.GraphicsPreferences.Count > 0)
+        {
+            // v2.8: the value names are exe paths inside the user profile, so they are not written here.
+            sb.Append("\r\n; Roblox graphics preference: open Settings > System > Display > Graphics, select Roblox and choose\r\n")
+              .Append(";   ").Append(string.Join(" / ", backup.GraphicsPreferences.Select(g => g.ValueExisted ? GpuDetector.PreferenceName(GpuDetector.ParsePreference(g.Value)) : "Let Windows decide").Distinct()))
+              .Append(" (the original choice), or remove Roblox from that list.\r\n");
         }
 
         sb.Append("\r\n; A restart finishes restoring the scheduler, GPU and network values.\r\n");
@@ -975,8 +1045,10 @@ public static class WindowsOptimizer
             else
             {
                 // v2.7: "--tweaks=GameMode,Hags,..." (a Gaming Performance profile). Unknown names are ignored.
+                // v2.8: "--additive" (a one-click recommendation fix): nothing outside the selection is reverted.
                 IReadOnlyCollection<WinTweak>? selection = args.Length >= 3 ? ParseSelection(args[2]) : null;
-                if (apply) ApplyElevated(backup, log, selection);
+                bool additive = args.Length >= 4 && string.Equals(args[3].Trim(), AdditiveArgument, StringComparison.OrdinalIgnoreCase);
+                if (apply) ApplyElevated(backup, log, selection, additive);
                 else RestoreElevated(backup, log);
                 exitCode = log.Any(l => l.StartsWith("FAIL ", StringComparison.Ordinal)) ? 1 : 0;
             }
@@ -1087,6 +1159,9 @@ public static class WindowsOptimizer
     /// <summary>v2.7: the "--tweaks=" argument of a profile apply.</summary>
     public const string TweaksArgumentPrefix = "--tweaks=";
 
+    /// <summary>v2.8: after --tweaks=: turn the selection on and leave every other setting as it is.</summary>
+    public const string AdditiveArgument = "--additive";
+
     public static string SelectionArgument(IEnumerable<WinTweak> tweaks) => TweaksArgumentPrefix + string.Join(",", tweaks.Distinct());
 
     private static IReadOnlyCollection<WinTweak>? ParseSelection(string argument)
@@ -1108,16 +1183,21 @@ public static class WindowsOptimizer
     /// v2.7: with a selection (a Gaming Performance profile), the selected settings are applied and
     /// any other setting YTZStrap changed earlier goes back to its saved original, so the result is
     /// exactly the profile.</summary>
-    private static void ApplyElevated(WindowsSystemBackup backup, List<string> log, IReadOnlyCollection<WinTweak>? selection = null)
+    private static void ApplyElevated(WindowsSystemBackup backup, List<string> log, IReadOnlyCollection<WinTweak>? selection = null, bool additive = false)
     {
         string? sid = ValidSid(backup.UserSid);
 
+        // v2.8: a profile (not additive) merges the DirectX settings into the saved original, so a
+        // DirectX setting outside the profile goes back to it; a one-click fix merges into the current value.
+        WinRegistryBackupEntry? directX = FindEntry(backup, "CurrentUser", UserGpuPreferencesKey, DirectXGlobalSettingsName);
+        bool fromOriginal = selection != null && !additive && directX != null;
+
         // Never change a value whose original was not backed up exactly.
-        List<RegTarget> targets = BuildTargets(selection, sid)
+        List<RegTarget> targets = BuildTargets(selection, sid, directX is { ValueExisted: true } d ? d.Value : null, fromOriginal)
             .Where(t => FindEntry(backup, t.Hive, t.SubKey, t.Name) is { } e && IsSupported(e))
             .ToList();
 
-        if (selection != null)
+        if (selection != null && !additive)
         {
             // v2.7: settings outside the profile that were changed before go back to their originals.
             var reverted = new WindowsSystemBackup
@@ -1149,7 +1229,8 @@ public static class WindowsOptimizer
         if (selection != null && !selection.Contains(WinTweak.PowerPlan))
         {
             // v2.7: a profile without the power plan puts the saved original plan back (if one was saved).
-            string? original = ValidGuid(backup.OriginalPowerScheme);
+            // v2.8: a one-click fix (additive) leaves the active plan alone.
+            string? original = additive ? null : ValidGuid(backup.OriginalPowerScheme);
             if (original != null && !string.Equals(ActivePowerScheme().Guid, original, StringComparison.OrdinalIgnoreCase))
             {
                 RunPowerCfg("/setactive " + original, out int back);
@@ -1346,7 +1427,26 @@ public static class WindowsOptimizer
     /// is validated before and after the originals are saved; nothing runs unless every value that
     /// will change has an exact original and the restore helper exists.
     /// </summary>
-    public static WinOptRunResult Apply(string dataFolder, IReadOnlyCollection<WinTweak>? selection = null)
+    /// <remarks>
+    /// v2.8: additive = a one-click recommendation fix: only the selection is turned on and nothing
+    /// else is reverted. When every value it changes is in the signed-in user's own registry hive
+    /// (Game Mode, windowed optimizations, variable refresh rate, background capture), it is written
+    /// by this process directly, so no Administrator prompt is needed; the backup and validation are
+    /// exactly the same.
+    /// </remarks>
+    public static WinOptRunResult Apply(string dataFolder, IReadOnlyCollection<WinTweak>? selection, bool additive)
+    {
+        if (!additive || selection == null) return Apply(dataFolder, selection);
+        return ApplyCore(dataFolder, selection, additive: true);
+    }
+
+    /// <summary>v2.8: true when applying these settings needs no Administrator approval (user-hive values only, no power plan).</summary>
+    public static bool NeedsElevation(IReadOnlyCollection<WinTweak> selection) =>
+        selection.Contains(WinTweak.PowerPlan) || BuildTargets(selection).Any(t => t.Hive != "CurrentUser") || BuildTargets(selection).Count == 0;
+
+    public static WinOptRunResult Apply(string dataFolder, IReadOnlyCollection<WinTweak>? selection = null) => ApplyCore(dataFolder, selection, additive: false);
+
+    private static WinOptRunResult ApplyCore(string dataFolder, IReadOnlyCollection<WinTweak>? selection, bool additive)
     {
         try
         {
@@ -1377,8 +1477,13 @@ public static class WindowsOptimizer
                 return new WinOptRunResult(false, false, 0, 0, gate);
             }
 
-            ElevatedOutcome run = RunElevated(dataFolder, ApplyArgument, BackupPath(dataFolder),
-                selection == null ? null : SelectionArgument(selection));
+            // v2.8: a one-click fix that only touches the user's own hive runs here (no UAC prompt).
+            bool inProcess = additive && selection != null && !NeedsElevation(selection) &&
+                             string.Equals(ValidSid(backup.UserSid), CurrentUserSid(), StringComparison.OrdinalIgnoreCase);
+            ElevatedOutcome run = inProcess
+                ? RunInProcess(backup, selection!)
+                : RunElevated(dataFolder, ApplyArgument, BackupPath(dataFolder),
+                    selection == null ? null : SelectionArgument(selection) + (additive ? " " + AdditiveArgument : string.Empty));
             if (!run.Ran)
             {
                 if (!backup.Applied) TryDeleteFile(BackupPath(dataFolder)); // nothing changed: no stale backup
@@ -1411,6 +1516,23 @@ public static class WindowsOptimizer
         }
     }
 
+    /// <summary>v2.8: the additive apply of user-hive values in this process (the same code the elevated helper runs).</summary>
+    private static ElevatedOutcome RunInProcess(WindowsSystemBackup backup, IReadOnlyCollection<WinTweak> selection)
+    {
+        var lines = new List<string>();
+        try
+        {
+            ApplyElevated(backup, lines, selection, additive: true);
+        }
+        catch (Exception ex)
+        {
+            lines.Add("FAIL Helper " + ex.GetType().Name + ": " + ex.Message);
+        }
+
+        lines.Add("DONE");
+        return new ElevatedOutcome(true, false, lines, string.Empty);
+    }
+
     /// <summary>Puts every backed-up original back (Windows' stock values when no backup exists) in one elevated run. Never throws.</summary>
     public static WinOptRunResult Restore(string dataFolder)
     {
@@ -1427,6 +1549,17 @@ public static class WindowsOptimizer
             string skippedNote = validation.UnknownEntries > 0
                 ? " " + validation.UnknownEntries + " unrecognized saved value" + (validation.UnknownEntries == 1 ? " was" : "s were") + " skipped."
                 : string.Empty;
+
+            // v2.8: a backup that only holds Roblox's graphics preference needs no Administrator approval.
+            if (saved != null && saved.Values.Count == 0 && ValidGuid(saved.OriginalPowerScheme) == null)
+            {
+                var only = new List<string>();
+                RestoreGraphicsValues(saved.GraphicsPreferences, only);
+                int okOnly = only.Count(l => l.StartsWith("OK ", StringComparison.Ordinal));
+                int failedOnly = only.Count(l => l.StartsWith("FAIL ", StringComparison.Ordinal));
+                if (failedOnly == 0) TryDeleteFile(BackupPath(dataFolder));
+                return new WinOptRunResult(true, false, okOnly, failedOnly, Explain(only, "restored to your originals") + skippedNote);
+            }
 
             string jsonPath = BackupPath(dataFolder);
             if (saved == null)
@@ -1455,6 +1588,9 @@ public static class WindowsOptimizer
 
             if (!run.Ran) return new WinOptRunResult(false, run.Cancelled, 0, 0, run.Error);
 
+            // v2.8: Roblox's graphics preference is the user's own value: restored here, after the approval.
+            if (saved != null && saved.GraphicsPreferences.Count > 0) RestoreGraphicsValues(saved.GraphicsPreferences, run.Lines);
+
             int ok = run.Lines.Count(l => l.StartsWith("OK ", StringComparison.Ordinal));
             int failed = run.Lines.Count(l => l.StartsWith("FAIL ", StringComparison.Ordinal));
             bool done = run.Lines.Contains("DONE");
@@ -1469,6 +1605,238 @@ public static class WindowsOptimizer
         {
             return new WinOptRunResult(false, false, 0, 0, "Restore Windows Defaults stopped: " + ex.Message);
         }
+    }
+
+    // =====================================================================
+    // v2.8: Roblox's per-app graphics preference (Settings > System > Display > Graphics)
+    // =====================================================================
+
+    /// <summary>The exe path with the profile folder replaced by %LOCALAPPDATA% or %USERPROFILE% (no user name is stored).</summary>
+    public static string TokenizePath(string path)
+    {
+        string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData).TrimEnd('\\');
+        string profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile).TrimEnd('\\');
+        if (local.Length > 0 && path.StartsWith(local + "\\", StringComparison.OrdinalIgnoreCase)) return "%LOCALAPPDATA%" + path[local.Length..];
+        if (profile.Length > 0 && path.StartsWith(profile + "\\", StringComparison.OrdinalIgnoreCase)) return "%USERPROFILE%" + path[profile.Length..];
+        return path;
+    }
+
+    /// <summary>The real path of a token from TokenizePath, or null when it is not a full path.</summary>
+    public static string? ExpandPathToken(string? token)
+    {
+        if (string.IsNullOrWhiteSpace(token)) return null;
+        string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData).TrimEnd('\\');
+        string profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile).TrimEnd('\\');
+        string path = token.StartsWith("%LOCALAPPDATA%\\", StringComparison.OrdinalIgnoreCase) ? local + token["%LOCALAPPDATA%".Length..]
+            : token.StartsWith("%USERPROFILE%\\", StringComparison.OrdinalIgnoreCase) ? profile + token["%USERPROFILE%".Length..]
+            : token;
+        try
+        {
+            return Path.IsPathFullyQualified(path) && path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) && path.IndexOfAny(Path.GetInvalidPathChars()) < 0 ? path : null;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// The Roblox players whose preference YTZStrap manages: the isolated YTZStrap client (Enhanced
+    /// Launch) and the stock client (Standard Launch). Kind is shown; the path never is.
+    /// </summary>
+    public static List<(string Kind, string Path)> RobloxGraphicsTargets()
+    {
+        var list = new List<(string, string)>();
+        try
+        {
+            string? isolated = IsolatedClientManager.GetCurrentIsolatedPath();
+            if (isolated != null && File.Exists(isolated)) list.Add((AppBrand.Name + " client", isolated));
+        }
+        catch
+        {
+            // Not built yet.
+        }
+
+        try
+        {
+            string? stock = RobloxLauncher.FindVanillaRobloxPlayerBetaPath();
+            if (stock != null && File.Exists(stock) && !list.Any(t => string.Equals(t.Item2, stock, StringComparison.OrdinalIgnoreCase))) list.Add(("Roblox (stock)", stock));
+        }
+        catch
+        {
+            // Not installed.
+        }
+
+        return list;
+    }
+
+    /// <summary>The preference Windows has for one exe (NotSet = "Let Windows decide" or no entry).</summary>
+    public static GraphicsPreference ReadAppPreference(string exePath)
+    {
+        try
+        {
+            using RegistryKey? key = Registry.CurrentUser.OpenSubKey(UserGpuPreferencesKey);
+            return GpuDetector.ParsePreference(key?.GetValue(exePath) as string);
+        }
+        catch
+        {
+            return GraphicsPreference.NotSet;
+        }
+    }
+
+    private static string? ReadAppPreferenceRaw(string exePath)
+    {
+        using RegistryKey? key = Registry.CurrentUser.OpenSubKey(UserGpuPreferencesKey);
+        return key?.GetValue(exePath, null, RegistryValueOptions.DoNotExpandEnvironmentNames) as string;
+    }
+
+    /// <summary>
+    /// Sets Roblox's graphics preference (HighPerformance, or NotSet = Windows' "Let Windows decide").
+    /// Restore Principle: the current values are saved to the backup and the backup is validated
+    /// first; nothing is written otherwise. Then every value is read back. The user's own registry
+    /// only: no Administrator approval. Never throws.
+    /// </summary>
+    public static WinOptRunResult SetRobloxGraphicsPreference(string dataFolder, GraphicsPreference preference)
+    {
+        try
+        {
+            List<(string Kind, string Path)> targets = RobloxGraphicsTargets();
+            if (targets.Count == 0) return new WinOptRunResult(false, false, 0, 0, "Roblox is not installed, so there is nothing to assign.");
+
+            WinBackupValidation before = ValidateBackup(dataFolder);
+            if (before.Exists && !before.Healthy)
+            {
+                return new WinOptRunResult(false, false, 0, 0, "The existing backup failed validation (" + before.Problem + "), so nothing was changed.");
+            }
+
+            bool existed = before.Exists;
+            WindowsSystemBackup backup = LoadBackup(dataFolder) ?? new WindowsSystemBackup { CreatedUtc = DateTime.UtcNow, UserSid = CurrentUserSid() };
+            foreach ((_, string path) in targets)
+            {
+                string token = TokenizePath(path);
+                if (backup.GraphicsPreferences.Any(g => string.Equals(g.PathToken, token, StringComparison.OrdinalIgnoreCase))) continue;
+                string? raw = ReadAppPreferenceRaw(path);
+                backup.GraphicsPreferences.Add(new GraphicsPreferenceBackupEntry { PathToken = token, ValueExisted = raw != null, Value = raw ?? string.Empty });
+            }
+
+            SaveBackup(dataFolder, backup);
+
+            // Validated before anything changes: every target has an exact original that expands back to it.
+            WinBackupValidation check = ValidateBackup(dataFolder);
+            WindowsSystemBackup? saved = LoadBackup(dataFolder);
+            bool covered = saved != null && targets.All(t => saved.GraphicsPreferences.Any(g =>
+                string.Equals(ExpandPathToken(g.PathToken), t.Path, StringComparison.OrdinalIgnoreCase)));
+            if (!check.Healthy || !covered)
+            {
+                if (!existed) TryDeleteFile(BackupPath(dataFolder));
+                return new WinOptRunResult(false, false, 0, 0, "The backup failed validation, so nothing was changed.");
+            }
+
+            string code = preference switch { GraphicsPreference.HighPerformance => "2", GraphicsPreference.PowerSaving => "1", _ => "0" };
+            int ok = 0, failed = 0;
+            var notes = new List<string>();
+            foreach ((string kind, string path) in targets)
+            {
+                try
+                {
+                    using RegistryKey key = Registry.CurrentUser.CreateSubKey(UserGpuPreferencesKey, writable: true)
+                                            ?? throw new IOException("the key could not be opened for writing");
+                    key.SetValue(path, MergeDirectXSetting(ReadAppPreferenceRaw(path), GpuPreferenceSetting, code), RegistryValueKind.String);
+                    if (ReadAppPreference(path) == preference) ok++;
+                    else
+                    {
+                        failed++;
+                        notes.Add(kind + " did not read back");
+                    }
+                }
+                catch (Exception ex)
+                {
+                    failed++;
+                    notes.Add(kind + " (" + ex.Message + ")");
+                }
+            }
+
+            saved!.Applied = true;
+            saved.LastAppliedUtc = DateTime.UtcNow;
+            SaveBackup(dataFolder, saved);
+            GpuDetector.Read(force: true);
+
+            string message = ok + " of " + targets.Count + " Roblox client" + (targets.Count == 1 ? "" : "s") + " set to " + GpuDetector.PreferenceName(preference) + " and verified." +
+                             (failed > 0 ? " Not changed: " + string.Join("; ", notes) + "." : string.Empty);
+            return new WinOptRunResult(true, false, ok, failed, message);
+        }
+        catch (Exception ex)
+        {
+            return new WinOptRunResult(false, false, 0, 0, "Graphics preference not changed: " + ex.Message);
+        }
+    }
+
+    /// <summary>Puts Roblox's saved graphics preference originals back (only those; the rest of the backup is kept). Never throws.</summary>
+    public static WinOptRunResult RestoreRobloxGraphicsPreference(string dataFolder)
+    {
+        try
+        {
+            WindowsSystemBackup? backup = LoadBackup(dataFolder);
+            if (backup == null)
+            {
+                return new WinOptRunResult(false, false, 0, 0, HasBackup(dataFolder)
+                    ? "The backup file could not be read, so nothing was changed. It is kept in StrapData."
+                    : "Nothing to restore: " + AppBrand.Name + " has not changed Roblox's graphics preference.");
+            }
+
+            if (backup.GraphicsPreferences.Count == 0)
+            {
+                return new WinOptRunResult(false, false, 0, 0, "Nothing to restore: " + AppBrand.Name + " has not changed Roblox's graphics preference.");
+            }
+
+            var log = new List<string>();
+            RestoreGraphicsValues(backup.GraphicsPreferences, log);
+            int failed = log.Count(l => l.StartsWith("FAIL ", StringComparison.Ordinal));
+            if (failed == 0)
+            {
+                int restored = backup.GraphicsPreferences.Count;
+                backup.GraphicsPreferences.Clear();
+                if (backup.Values.Count == 0 && ValidGuid(backup.OriginalPowerScheme) == null) TryDeleteFile(BackupPath(dataFolder));
+                else SaveBackup(dataFolder, backup);
+                GpuDetector.Read(force: true);
+                return new WinOptRunResult(true, false, 1, 0, "Roblox's original graphics preference is back (" + restored + " value" + (restored == 1 ? "" : "s") + ").");
+            }
+
+            return new WinOptRunResult(true, false, 0, failed, Explain(log, "restored") + " The backup is kept for another try.");
+        }
+        catch (Exception ex)
+        {
+            return new WinOptRunResult(false, false, 0, 0, "Graphics preference not restored: " + ex.Message);
+        }
+    }
+
+    /// <summary>Every saved graphics preference back (deleted when it did not exist): "OK GraphicsPreference" or one FAIL line.</summary>
+    private static void RestoreGraphicsValues(List<GraphicsPreferenceBackupEntry> entries, List<string> log)
+    {
+        var problems = new List<string>();
+        foreach (GraphicsPreferenceBackupEntry entry in entries)
+        {
+            string? path = ExpandPathToken(entry.PathToken);
+            if (path == null)
+            {
+                problems.Add("a saved entry is damaged");
+                continue;
+            }
+
+            try
+            {
+                using RegistryKey key = Registry.CurrentUser.CreateSubKey(UserGpuPreferencesKey, writable: true)
+                                        ?? throw new IOException("the key could not be opened for writing");
+                if (entry.ValueExisted) key.SetValue(path, entry.Value, RegistryValueKind.String);
+                else key.DeleteValue(path, throwOnMissingValue: false);
+            }
+            catch (Exception ex)
+            {
+                problems.Add(ex.Message);
+            }
+        }
+
+        log.Add(problems.Count == 0 ? "OK GraphicsPreference" : "FAIL GraphicsPreference " + string.Join("; ", problems.Distinct()));
     }
 
     private static void TryDeleteFile(string path)

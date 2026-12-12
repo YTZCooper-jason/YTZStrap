@@ -359,6 +359,7 @@ public static class MaintenanceRecommender
         Rule(HealthCheckId.GpuProfile, "gaming-gpu-profile", "GPU profile not optimized", "frame pacing", "GPU");
         Rule(HealthCheckId.GraphicsPreference, "gaming-gpu-preference", "Roblox may use the integrated GPU", "frame rate", "GPU");
         Rule(HealthCheckId.WindowedOptimizations, "gaming-windowed", "Windowed optimizations off", "input latency", "GPU", RecommendationSeverity.Info);
+        Rule(HealthCheckId.VariableRefreshRate, "gaming-vrr", "Variable refresh rate off", "tearing and latency", "GPU", RecommendationSeverity.Info); // v2.8
         Rule(HealthCheckId.AvailableRam, "gaming-memory", "Memory pressure", "stutter", "System");
         Rule(HealthCheckId.BackgroundLoad, "gaming-load", "Heavy background load", "frame rate", "System");
         Rule(HealthCheckId.LatencyQuality, "gaming-latency", "Unstable connection", "network latency", "Network");
@@ -683,7 +684,8 @@ public static class DiagnosticPackage
     public static IReadOnlyList<(string Name, string Text)> Build(
         ClientHealthSnapshot snapshot, HealthHistoryStats stats, RepairAnalytics analytics,
         IReadOnlyList<RepairHistoryEntry> repairs, IReadOnlyList<MaintenanceRecommendation> recommendations,
-        IReadOnlyList<HealthSnapshotRecord> snapshots, string appMode, DateTime nowUtc, GamingReport? gaming = null)
+        IReadOnlyList<HealthSnapshotRecord> snapshots, string appMode, DateTime nowUtc, GamingReport? gaming = null,
+        IReadOnlyList<(string Name, string Text)>? extra = null)
     {
         string header = AppBrand.Name + " " + AppBrand.DisplayVersion + "  ·  " + AppBrand.Credit + "  ·  GPL-3.0" + Environment.NewLine +
                         "Created " + nowUtc.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture) + " UTC. " +
@@ -745,6 +747,12 @@ public static class DiagnosticPackage
 
             entries.Add(("Gaming-Performance.txt", DiagnosticReport.Sanitize(gamingText.ToString())));
             entries.Add(("Backup-Restore-Health.txt", DiagnosticReport.Sanitize(header + gaming.Restore.ToText())));
+        }
+
+        // v2.8: Performance Intelligence, the launch method and the verification history (scrubbed like the rest).
+        foreach ((string name, string text) in extra ?? Array.Empty<(string, string)>())
+        {
+            entries.Add((name, DiagnosticReport.Sanitize(header + text)));
         }
 
         return entries;

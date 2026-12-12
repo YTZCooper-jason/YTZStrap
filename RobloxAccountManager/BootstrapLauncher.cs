@@ -502,6 +502,15 @@ public static class BootstrapLauncher
             return forwarded ? 0 : 1;
         }
 
+        // v2.8 Launch Method: with the Standard Roblox Launch, a browser link goes to Roblox's own handler.
+        if (IsStandardLaunchSaved())
+        {
+            bool forwarded = ForwardToRoblox(uri, out string note);
+            Log("Standard Roblox Launch: " + (forwarded ? "forwarded, " : "forward failed, ") + note);
+            if (!forwarded) MessageBox.Show(note, AppBrand.Name, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return forwarded ? 0 : 1;
+        }
+
         int exitCode = 0;
         var host = new Form
         {
@@ -617,6 +626,19 @@ public static class BootstrapLauncher
         }
 
         return code;
+    }
+
+    /// <summary>v2.8: whether the saved launch method is the Standard Roblox Launch.</summary>
+    private static bool IsStandardLaunchSaved()
+    {
+        try
+        {
+            return LaunchMethods.IsStandard(StrapSettings.Load(Path.Combine(DataFolder, StrapSettings.FileName)).LaunchMethod);
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     /// <summary>v1.9: whether the saved app mode is Solo Strap.</summary>

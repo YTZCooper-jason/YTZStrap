@@ -103,6 +103,196 @@ public static class SystemMonitor
         }
     }
 
+    // =====================================================================
+    // v2.8 Performance Intelligence: GPU load and the busiest CPU core (Windows' own performance
+    // counters through pdh.dll, the source Task Manager uses). Like the CPU load above there is no
+    // timer: each call collects since the previous one. Nothing reads or touches Roblox.
+    // =====================================================================
+
+    [DllImport("pdh.dll", CharSet = CharSet.Unicode)]
+    private static extern int PdhOpenQuery(string? dataSource, IntPtr userData, out IntPtr query);
+
+    [DllImport("pdh.dll", CharSet = CharSet.Unicode)]
+    private static extern int PdhAddEnglishCounter(IntPtr query, string counterPath, IntPtr userData, out IntPtr counter);
+
+    [DllImport("pdh.dll")]
+    private static extern int PdhCollectQueryData(IntPtr query);
+
+    [DllImport("pdh.dll", CharSet = CharSet.Unicode)]
+    private static extern int PdhGetFormattedCounterArray(IntPtr counter, uint format, ref uint bufferSize, out uint itemCount, IntPtr itemBuffer);
+
+    private const uint PdhFmtDouble = 0x00000200;
+    private const uint PdhFmtNoCap100 = 0x00008000;
+    private const int PdhMoreData = unchecked((int)0x800007D2);
+
+    private static readonly object PdhGate = new();
+    private static IntPtr _pdhQuery;
+    private static IntPtr _gpuCounter;
+    private static IntPtr _coreCounter;
+    private static bool _pdhFailed;
+    private static DateTime _pdhLastUtc = DateTime.MinValue;
+    private static (int? Gpu, int? Core) _pdhLast;
+
+    /// <summary>
+    /// v2.8: the 3D engine load of the busiest GPU and the load of the busiest CPU core, in percent,
+    /// since the previous call (at least 1 s apart; a closer call returns the last values). Null
+    /// values until two collections exist or when Windows does not offer the counter (GPU engine
+    /// counters need Windows 10 1709 or later). Never throws.
+    /// </summary>
+    public static (int? GpuPercent, int? BusiestCorePercent) SamplePerformanceCounters()
+    {
+        lock (PdhGate)
+        {
+            try
+            {
+                if (_pdhFailed) return (null, null);
+                if (_pdhQuery == IntPtr.Zero)
+                {
+                    if (PdhOpenQuery(null, IntPtr.Zero, out _pdhQuery) != 0)
+                    {
+                        _pdhFailed = true;
+                        return (null, null);
+                    }
+
+                    if (PdhAddEnglishCounter(_pdhQuery, @"\GPU Engine(*engtype_3D)\Utilization Percentage", IntPtr.Zero, out _gpuCounter) != 0) _gpuCounter = IntPtr.Zero;
+                    if (PdhAddEnglishCounter(_pdhQuery, @"\Processor(*)\% Processor Time", IntPtr.Zero, out _coreCounter) != 0) _coreCounter = IntPtr.Zero;
+                    PdhCollectQueryData(_pdhQuery);
+                    _pdhLastUtc = DateTime.UtcNow;
+                    return (null, null);
+                }
+
+                if (DateTime.UtcNow - _pdhLastUtc < TimeSpan.FromSeconds(1)) return _pdhLast;
+                if (PdhCollectQueryData(_pdhQuery) != 0) return _pdhLast;
+                _pdhLastUtc = DateTime.UtcNow;
+
+                int? gpu = null, core = null;
+                List<(string Name, double Value)> gpuItems = ReadCounterArray(_gpuCounter);
+                if (gpuItems.Count > 0)
+                {
+                    // Instances are "pid_N_luid_0x..._0x..._phys_0_eng_N_engtype_3D": sum per adapter, take the busiest adapter.
+                    gpu = (int)Math.Round(Math.Clamp(gpuItems
+                        .GroupBy(i => AdapterOf(i.Name))
+                        .Select(g => g.Sum(x => x.Value))
+                        .DefaultIfEmpty(0).Max(), 0, 100));
+                }
+                else if (_gpuCounter != IntPtr.Zero)
+                {
+                    gpu = 0; // the counter exists, no process is rendering
+                }
+
+                List<(string Name, double Value)> cores = ReadCounterArray(_coreCounter).Where(i => i.Name != "_Total").ToList();
+                if (cores.Count > 0) core = (int)Math.Round(Math.Clamp(cores.Max(c => c.Value), 0, 100));
+
+                _pdhLast = (gpu, core);
+                return _pdhLast;
+            }
+            catch
+            {
+                _pdhFailed = true;
+                return (null, null);
+            }
+        }
+    }
+
+    private static string AdapterOf(string instance)
+    {
+        int luid = instance.IndexOf("luid_", StringComparison.OrdinalIgnoreCase);
+        int phys = instance.IndexOf("_phys", StringComparison.OrdinalIgnoreCase);
+        return luid >= 0 && phys > luid ? instance[luid..phys] : instance;
+    }
+
+    private static List<(string Name, double Value)> ReadCounterArray(IntPtr counter)
+    {
+        var list = new List<(string, double)>();
+        if (counter == IntPtr.Zero) return list;
+
+        uint size = 0;
+        int status = PdhGetFormattedCounterArray(counter, PdhFmtDouble | PdhFmtNoCap100, ref size, out uint count, IntPtr.Zero);
+        if (status != PdhMoreData || size == 0) return list;
+
+        IntPtr buffer = Marshal.AllocHGlobal((int)size);
+        try
+        {
+            if (PdhGetFormattedCounterArray(counter, PdhFmtDouble | PdhFmtNoCap100, ref size, out count, buffer) != 0) return list;
+
+            // PDH_FMT_COUNTERVALUE_ITEM_W: szName (pointer), then PDH_FMT_COUNTERVALUE { CStatus, padding, double }.
+            int itemSize = IntPtr.Size + 16;
+            for (int i = 0; i < count; i++)
+            {
+                IntPtr item = buffer + i * itemSize;
+                string name = Marshal.PtrToStringUni(Marshal.ReadIntPtr(item)) ?? string.Empty;
+                uint cstatus = (uint)Marshal.ReadInt32(item + IntPtr.Size);
+                if (cstatus is not (0 or 1)) continue; // PDH_CSTATUS_VALID_DATA / NEW_DATA
+                double value = BitConverter.Int64BitsToDouble(Marshal.ReadInt64(item + IntPtr.Size + 8));
+                if (!double.IsNaN(value) && !double.IsInfinity(value)) list.Add((name, value));
+            }
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(buffer);
+        }
+
+        return list;
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct DEVMODE
+    {
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string dmDeviceName;
+        public short dmSpecVersion;
+        public short dmDriverVersion;
+        public short dmSize;
+        public short dmDriverExtra;
+        public int dmFields;
+        public int dmPositionX;
+        public int dmPositionY;
+        public int dmDisplayOrientation;
+        public int dmDisplayFixedOutput;
+        public short dmColor;
+        public short dmDuplex;
+        public short dmYResolution;
+        public short dmTTOption;
+        public short dmCollate;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string dmFormName;
+        public short dmLogPixels;
+        public int dmBitsPerPel;
+        public int dmPelsWidth;
+        public int dmPelsHeight;
+        public int dmDisplayFlags;
+        public int dmDisplayFrequency;
+        public int dmICMMethod;
+        public int dmICMIntent;
+        public int dmMediaType;
+        public int dmDitherType;
+        public int dmReserved1;
+        public int dmReserved2;
+        public int dmPanningWidth;
+        public int dmPanningHeight;
+    }
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool EnumDisplaySettings(string? deviceName, int modeNum, ref DEVMODE devMode);
+
+    private const int EnumCurrentSettings = -1;
+
+    /// <summary>v2.8: the primary display's resolution and refresh rate (Windows' current mode), or null. Never throws.</summary>
+    public static DisplayModeInfo? ReadDisplayMode()
+    {
+        try
+        {
+            var mode = new DEVMODE { dmDeviceName = string.Empty, dmFormName = string.Empty };
+            mode.dmSize = (short)Marshal.SizeOf<DEVMODE>();
+            if (!EnumDisplaySettings(null, EnumCurrentSettings, ref mode) || mode.dmPelsWidth <= 0) return null;
+            int hz = mode.dmDisplayFrequency is > 1 and < 1000 ? mode.dmDisplayFrequency : 0;
+            return new DisplayModeInfo(mode.dmPelsWidth, mode.dmPelsHeight, hz);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
     /// <summary>
     /// v2.7: The system memory load in percent (0 to 100, with decimals) from the last sample
     /// taken by GetSummary, GetResourceSummary or IsSystemRamCritical. 0 until the first
