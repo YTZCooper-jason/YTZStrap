@@ -141,6 +141,7 @@ public static class SystemMonitor
     /// </summary>
     public static (int? GpuPercent, int? BusiestCorePercent) SamplePerformanceCounters()
     {
+        DataAccessLog.Note("gpu-counters"); // v3.0 Data Access Viewer
         lock (PdhGate)
         {
             try
@@ -411,7 +412,7 @@ public static class SystemMonitor
         Process[] processes = Array.Empty<Process>();
         try
         {
-            processes = Process.GetProcessesByName(ProcessHelper.RobloxProcessName);
+            processes = RobloxProcessIdentity.GetGameProcesses();
 
             foreach (var process in processes)
             {

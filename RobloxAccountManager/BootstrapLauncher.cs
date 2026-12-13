@@ -175,6 +175,7 @@ public static class BootstrapLauncher
     /// <summary>True when roblox-player: currently opens this exe.</summary>
     public static bool IsProtocolRegistered()
     {
+        DataAccessLog.Note("reg-handler"); // v3.0 Data Access Viewer
         string? command = ReadCommand(Registry.CurrentUser, ProtocolKeyPath);
         return IsOwnCommand(command);
     }
@@ -476,12 +477,21 @@ public static class BootstrapLauncher
         // v1.9: Solo browser launches are recorded where the running app sees them.
         ProcessTuner.ProtectedMainStateFolder = DataFolder;
 
+        // v3.0: a browser link is recorded in the same Launch History and Network Activity logs as
+        // the app (this process exits right after the start, so there is no follow-up watch here).
+        LaunchHistoryStore.Folder = DataFolder;
+        NetworkActivityLog.Folder = DataFolder;
+        LaunchMonitor.DefaultSource = "Browser link";
+        LaunchMonitor.WatchAfterStart = false;
+
         // Phase 9: the splash uses the saved accent theme (set before any window exists).
         try
         {
             StrapSettings saved = StrapSettings.Load(Path.Combine(DataFolder, StrapSettings.FileName));
             saved.MigrateAccentToYtzGold(); // Phase 10: in memory only (the manager saves it).
             StrapPalette.Accent = Color.FromArgb(saved.AccentArgb);
+            RobloxLauncher.PlayerBetaTuning = LaunchMethods.IsTuningMode(saved.PlayerBetaLaunchMode); // v3.0
+            PrivacyMode.Active = saved.PrivacyModeOn; // v3.0: Privacy Mode holds in the browser-link process too
         }
         catch
         {
@@ -508,7 +518,8 @@ public static class BootstrapLauncher
         if (LaunchMethods.IsStandard(method))
         {
             bool forwarded = OpenWithRobloxLauncher(uri, out string note);
-            RobloxLauncher.NoteLaunch(LaunchMethods.Standard, null);
+            if (forwarded) RobloxLauncher.NoteLaunch(LaunchMethods.Standard, null);
+            else LaunchMonitor.FailWithoutAttempt(LaunchMethods.Standard, "Roblox's launcher could not be started", args.PlaceId);
             Log("Standard Roblox Launch: " + (forwarded ? "forwarded, " : "forward failed, ") + note);
             if (!forwarded) MessageBox.Show(note, AppBrand.Name, MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return forwarded ? 0 : 1;
@@ -517,6 +528,7 @@ public static class BootstrapLauncher
         if (LaunchMethods.IsPlayerBeta(method))
         {
             bool started = StartStockPlayerForLink(args, out string note);
+            if (!started) LaunchMonitor.FailWithoutAttempt(LaunchMethods.PlayerBeta, "RobloxPlayerBeta.exe could not be started", args.PlaceId);
             Log("RobloxPlayerBeta Launch: " + note);
             if (!started) MessageBox.Show(note, AppBrand.Name, MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return started ? 0 : 1;
@@ -573,6 +585,7 @@ public static class BootstrapLauncher
                             : "The YTZStrap client could not be prepared: opening stock Roblox instead…");
                         splash.LockCancel();
                         if (!ForwardToRoblox(args.RawUri, out string forwardNote)) throw new InvalidOperationException(forwardNote);
+                        LaunchMonitor.Started(LaunchMethods.Enhanced, null, placeId); // v3.0: handed to Roblox
                         Log("No YTZStrap client; forwarded to Roblox.");
                         return;
                     }
@@ -610,6 +623,7 @@ public static class BootstrapLauncher
 
                     // v1.9: in Solo Strap a browser link is the protected Main client.
                     if (started != null && IsSoloModeSaved()) ProcessTuner.ProtectMainPid(started.Id, "Solo browser link");
+                    RobloxLauncher.NoteLaunch(LaunchMethods.Enhanced, started?.Id); // v3.0: Launch History (was not recorded before)
 
                     Log("Started " + exe + " for a browser launch" + (placeId > 0 ? " (place " + placeId + ")" : string.Empty) + ".");
                 });
@@ -624,6 +638,7 @@ public static class BootstrapLauncher
         {
             Log("Browser launch failed: " + ex);
             code = 1;
+            LaunchMonitor.FailWithoutAttempt(LaunchMethods.Enhanced, "Browser launch failed: " + ex.GetType().Name, args.PlaceId);
 
             errorSplash = new BootstrapSplashForm("Bootstrapper  ·  Roblox.com", standalone: true);
             errorSplash.Show();
@@ -894,6 +909,49 @@ public static class BootstrapLauncher
         return IsStrapCommand(current) && !IsOwnCommand(current);
     }
 
+    /// <summary>
+    /// v3.0 handler ownership validation: who opens roblox-player: links (registry reads only, and
+    /// the owner exe's version resource). A browser link is handled by the owner copy with the
+    /// settings in ITS StrapData, so when another copy owns the link, Play on Roblox.com does not
+    /// follow this copy's launch method, FastFlags or mods.
+    /// </summary>
+    public static HandlerOwnership ReadHandlerOwnership()
+    {
+        DataAccessLog.Note("reg-handler"); // v3.0 Data Access Viewer
+        try
+        {
+            string? command = ReadCommand(Registry.CurrentUser, ProtocolKeyPath) ?? ReadCommand(Registry.ClassesRoot, ProtocolScheme);
+            if (command == null) return new HandlerOwnership(HandlerOwner.None, string.Empty, string.Empty);
+            if (IsOwnCommand(command)) return new HandlerOwnership(HandlerOwner.ThisCopy, ExecutablePath, AppBrand.Version);
+            if (!IsStrapCommand(command))
+            {
+                return new HandlerOwnership(HandlerOwner.Roblox, TrySplitCommand(command, "x", out string robloxExe, out _) ? robloxExe : string.Empty, string.Empty);
+            }
+
+            if (!TrySplitCommand(command, "x", out string exe, out _) || !File.Exists(exe))
+            {
+                return new HandlerOwnership(HandlerOwner.MissingCopy, exe, string.Empty);
+            }
+
+            string version = string.Empty;
+            try
+            {
+                FileVersionInfo info = FileVersionInfo.GetVersionInfo(exe);
+                version = (info.ProductVersion ?? info.FileVersion ?? string.Empty).Split('+')[0].Trim();
+            }
+            catch
+            {
+                // Unknown version.
+            }
+
+            return new HandlerOwnership(HandlerOwner.OtherCopy, exe, version);
+        }
+        catch
+        {
+            return new HandlerOwnership(HandlerOwner.None, string.Empty, string.Empty);
+        }
+    }
+
     /// <summary>v2.9: Roblox's own launcher (RobloxPlayerLauncher.exe beside the newest stock client), or null.</summary>
     public static string? FindRobloxPlayerLauncherExe()
     {
@@ -1009,3 +1067,65 @@ public static class BootstrapLauncher
     }
 }
 // === PART 2 OF 2: END ===
+
+/// <summary>v3.0: who opens roblox-player: links.</summary>
+public enum HandlerOwner
+{
+    None,
+    ThisCopy,
+    Roblox,
+    OtherCopy,
+    MissingCopy
+}
+
+/// <summary>v3.0 handler ownership validation (see BootstrapLauncher.ReadHandlerOwnership).</summary>
+public sealed record HandlerOwnership(HandlerOwner Owner, string OwnerExe, string OwnerVersion)
+{
+    /// <summary>The owner exe with the user's path replaced by %LocalAppData% and the like.</summary>
+    public string OwnerDisplay => OwnerExe.Length == 0 ? "--" : Path.Combine(ClientKinds.PortableFolder(OwnerExe), Path.GetFileName(OwnerExe));
+
+    /// <summary>True when browser launches will not follow this copy's settings and Register This Version helps.</summary>
+    public bool Warn => Owner is HandlerOwner.OtherCopy or HandlerOwner.MissingCopy;
+
+    public bool OtherVersion => Owner == HandlerOwner.OtherCopy && OwnerVersion.Length > 0 && !string.Equals(OwnerVersion, AppBrand.Version, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>One line for status rows.</summary>
+    public string Status => Owner switch
+    {
+        HandlerOwner.ThisCopy => "This copy (" + AppBrand.DisplayVersion + ")",
+        HandlerOwner.Roblox => "Roblox's own handler",
+        HandlerOwner.OtherCopy => OtherVersion ? "Another version (v" + OwnerVersion + ")" : "Another " + AppBrand.Name + " installation",
+        HandlerOwner.MissingCopy => "A removed " + AppBrand.Name + " copy",
+        _ => "No handler registered"
+    };
+
+    /// <summary>Every warning that applies, one per line (empty when there is nothing to warn about).</summary>
+    public IReadOnlyList<string> Warnings
+    {
+        get
+        {
+            var list = new List<string>();
+            if (Owner == HandlerOwner.OtherCopy)
+            {
+                list.Add("Another " + AppBrand.Name + " installation owns roblox-player: " + OwnerDisplay + ".");
+                if (OtherVersion) list.Add("Another version owns roblox-player: v" + OwnerVersion + " (this copy is " + AppBrand.DisplayVersion + ").");
+            }
+            else if (Owner == HandlerOwner.MissingCopy)
+            {
+                list.Add("roblox-player: points to a " + AppBrand.Name + " copy that no longer exists (" + OwnerDisplay + "): Play on Roblox.com fails.");
+            }
+
+            if (Warn) list.Add("Browser launches will not follow this copy's settings (launch method, FastFlags, mods): they use the owner's.");
+            return list;
+        }
+    }
+
+    /// <summary>For Learn More, diagnostics and reports.</summary>
+    public string Detail => Owner switch
+    {
+        HandlerOwner.ThisCopy => "Play on Roblox.com opens this copy and follows its launch method.",
+        HandlerOwner.Roblox => "Play on Roblox.com opens Roblox directly (stock Roblox, no " + AppBrand.Name + " settings).",
+        HandlerOwner.None => "No roblox-player: handler: Play on Roblox.com does nothing until Roblox or " + AppBrand.Name + " registers one.",
+        _ => string.Join(" ", Warnings)
+    };
+}

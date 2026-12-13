@@ -18,7 +18,7 @@ public static class WebhookNotifier
     private const int MaxColor = 0xFFFFFF;
     private const int MaxFieldValueLength = 1024;
 
-    private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(10) };
+    private static readonly HttpClient Http = new(NetworkActivityHandler.Wrap(new HttpClientHandler(), TrustCatalog.FeatureWebhooks)) { Timeout = TimeSpan.FromSeconds(10) }; // v3.0: Network Activity
 
     /// <summary>
     /// Useful embed colors.

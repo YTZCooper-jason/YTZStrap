@@ -746,7 +746,7 @@ public static class IsolatedClientManager
         Process[] processes = Array.Empty<Process>();
         try
         {
-            processes = Process.GetProcessesByName(ProcessHelper.RobloxProcessName);
+            processes = RobloxProcessIdentity.GetGameProcesses();
             foreach (Process process in processes)
             {
                 string? image = TryGetImagePath(process.Id);

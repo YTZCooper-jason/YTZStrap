@@ -781,7 +781,7 @@ public partial class Form1
         cmbYtzSnipeRegion.SelectedItem = ServerHopper.FindRegion(saved)?.Name ?? ServerHopper.Regions[0].Name;
         cmbYtzSnipeRegion.SelectedIndexChanged += (_, _) =>
         {
-            if (cmbYtzSnipeRegion.SelectedItem is not string region) return;
+            if (_strapLoadingUi || cmbYtzSnipeRegion.SelectedItem is not string region) return; // v3.0: silent refresh
             _strapSettings.SnipeRegion = region;
             SaveStrapSettings();
         };

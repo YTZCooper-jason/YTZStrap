@@ -9,22 +9,36 @@ namespace RobloxAccountManager;
 /// </summary>
 public sealed class LaunchMethodControl : GamingDashboardBase
 {
-    private const int RowAHeight = 196;
-    private const int RowBHeight = 262;
-    private const int RowCHeight = 118;
-    private const double FeatureShare = 0.31;
+    // v3.0: the matrix gained the Experience row and three rows; Restore became the RobloxPlayerBeta
+    // Launch Mode card (its facts are in the Restore Default tooltip).
+    private const int RowAHeight = 180;
+    private const int RowBHeight = 286;
+    private const int RowCHeight = 110;
+    private const double FeatureShare = 0.25;
+    private const int MatrixPitch = 20;
+    private const int ExperienceHeight = 36;
 
     private readonly StrapCard _methodCard;
     private readonly StrapCard _compatCard;
     private readonly StrapCard _recommendCard;
-    private readonly StrapCard _restoreCard;
+    private readonly StrapCard _modeCard;
 
     private readonly StrapSegmented _segMethod;
+    private readonly StrapSegmented _segMode;
+    private readonly Label[] _modeLines;
+    private readonly string[] _modeText =
+    {
+        "Compatibility: Roblox runs as it started (no branding, tuning or edits)",
+        "+ Tuning: keeps tuning; still no branding or Fullscreen edit"
+    };
     private readonly Row[] _methodRows;
     private readonly Row[] _recommendRows;
-    private readonly Row[] _restoreRows;
     private readonly StrapButton _btnValidate;
     private readonly StrapButton _btnRestore;
+    private readonly StrapButton _btnRegister; // v3.0 handler ownership: shown only when another copy owns roblox-player:
+    private string _currentText = string.Empty;
+    private Color? _currentColor;
+    private string _currentTip = string.Empty;
     private readonly Label[][] _compat;
     private readonly Label[] _compatHeader;
     private readonly string[] _headerText = { "Feature", "Enhanced", "RobloxPlayerBeta", "Standard" };
@@ -34,12 +48,36 @@ public sealed class LaunchMethodControl : GamingDashboardBase
     public event EventHandler? ValidateRequested;
     public event EventHandler? RestoreDefaultRequested;
 
+    /// <summary>v3.0: [Register This Version]: make roblox-player: links open this copy.</summary>
+    public event EventHandler? RegisterHandlerRequested;
+
+    /// <summary>v3.0: LaunchMethods.ModeCompatibility or ModeTuning.</summary>
+    public event EventHandler<string>? PlayerBetaModeSelected;
+
     public LaunchMethodControl()
     {
         _methodCard = AddCard("Launch Method", "Choose how Roblox starts. Changes nothing in Roblox or Windows until the next launch");
         _compatCard = AddCard("Launch Compatibility Matrix", string.Empty);
         _recommendCard = AddCard("Recommended for This PC", string.Empty);
-        _restoreCard = AddCard("Restore", string.Empty);
+        _modeCard = AddCard("RobloxPlayerBeta Launch Mode", string.Empty);
+
+        _segMode = new StrapSegmented { Name = "segPlayerBetaMode", TabIndex = 3 };
+        _segMode.SetItems(LaunchMethods.PlayerBetaModes.Select(LaunchMethods.ModeChoiceName), 0);
+        _segMode.SelectedIndexChanged += (_, _) =>
+        {
+            if (_loading) return;
+            PlayerBetaModeSelected?.Invoke(this, LaunchMethods.PlayerBetaModes[Math.Clamp(_segMode.SelectedIndex, 0, LaunchMethods.PlayerBetaModes.Count - 1)]);
+        };
+        Tips.SetToolTip(_segMode, "Only for the RobloxPlayerBeta Launch.\nCompatibility Mode: " + LaunchMethods.ModeSummary(false) +
+                                  "\nCompatibility + Tuning: " + LaunchMethods.ModeSummary(true));
+        _modeCard.Controls.Add(_segMode);
+        _modeLines = _modeText.Select((text, i) =>
+        {
+            Label l = NewLabel(text, StrapFonts.Small, "dynamic");
+            Tips.SetToolTip(l, string.Join("\n", LaunchMethods.Differences(LaunchMethods.PlayerBeta, i == 1)));
+            _modeCard.Controls.Add(l);
+            return l;
+        }).ToArray();
 
         _segMethod = new StrapSegmented { Name = "segLaunchMethod", TabIndex = 0 };
         _segMethod.SetItems(LaunchMethods.All.Select(LaunchMethods.ChoiceName), 0);
@@ -52,17 +90,20 @@ public sealed class LaunchMethodControl : GamingDashboardBase
         _methodCard.Controls.Add(_segMethod);
 
         _methodRows = new[] { "Current Launch Method", "What It Does", "Impact" }.Select(n => AddRow(_methodCard, n)).ToArray();
-        _recommendRows = new[] { "Recommended", "Current", "Reason" }.Select(n => AddRow(_recommendCard, n)).ToArray();
-        _restoreRows = new[] { "Saved In", "Backed Up By", "Default" }.Select(n => AddRow(_restoreCard, n)).ToArray();
+        _recommendRows = new[] { "Recommended", "Reason" }.Select(n => AddRow(_recommendCard, n)).ToArray();
 
         _btnValidate = new StrapButton { Name = "btnLaunchValidate", Text = "Validate", Kind = StrapButton.ButtonKind.Secondary, TabIndex = 1 };
         _btnValidate.Click += (_, _) => ValidateRequested?.Invoke(this, EventArgs.Empty);
         Tips.SetToolTip(_btnValidate, "Checks the Roblox installation, the launch target and path, browser links, third-party tools and running clients. Starts nothing.");
         _btnRestore = new StrapButton { Name = "btnLaunchRestore", Text = "Restore Default", Kind = StrapButton.ButtonKind.Secondary, TabIndex = 2 };
         _btnRestore.Click += (_, _) => RestoreDefaultRequested?.Invoke(this, EventArgs.Empty);
-        Tips.SetToolTip(_btnRestore, "Back to " + LaunchMethods.DisplayName(LaunchMethods.Enhanced) + ", the behavior of every earlier version.");
+        Tips.SetToolTip(_btnRestore, "Back to " + LaunchMethods.DisplayName(LaunchMethods.Enhanced) + ", the behavior of every earlier version.\n" +
+                                     "Saved in StrapData\\" + StrapSettings.FileName + "; backed up by Config Backup (Engine & FastFlags).");
         _methodCard.Controls.Add(_btnValidate);
         _methodCard.Controls.Add(_btnRestore);
+        _btnRegister = new StrapButton { Name = "btnLaunchRegisterHandler", Text = "Register This Version", Kind = StrapButton.ButtonKind.Primary, TabIndex = 4, Visible = false };
+        _btnRegister.Click += (_, _) => RegisterHandlerRequested?.Invoke(this, EventArgs.Empty);
+        _methodCard.Controls.Add(_btnRegister);
 
         _compatHeader = _headerText.Select(t =>
         {
@@ -72,12 +113,14 @@ public sealed class LaunchMethodControl : GamingDashboardBase
         }).ToArray();
         _compat = LaunchMethods.Compatibility.Select(f =>
         {
+            bool experience = f == LaunchMethods.Compatibility[0]; // v3.0: two lines, wraps
+            Font valueFont = experience ? StrapFonts.Small : StrapFonts.BodySemibold;
             Label[] row =
             {
-                NewLabel(f.Feature, StrapFonts.Body, "text"),
-                NewLabel(f.Enhanced, StrapFonts.BodySemibold, "dynamic"),
-                NewLabel(f.PlayerBeta, StrapFonts.BodySemibold, "dynamic"),
-                NewLabel(f.Standard, StrapFonts.BodySemibold, "dynamic")
+                NewLabel(f.Feature, experience ? StrapFonts.BodySemibold : StrapFonts.Body, "text"),
+                NewLabel(f.Enhanced, valueFont, "dynamic"),
+                NewLabel(f.PlayerBeta, valueFont, "dynamic"),
+                NewLabel(f.Standard, valueFont, "dynamic")
             };
             row[1].ForeColor = SupportColor(f.EnhancedSupport);
             row[2].ForeColor = SupportColor(f.PlayerBetaSupport);
@@ -97,12 +140,14 @@ public sealed class LaunchMethodControl : GamingDashboardBase
         _ => StrapPalette.Amber
     };
 
-    public void ShowMethod(string method, LaunchMethodValidation validation, LaunchRecommendation recommendation, string migrationNote)
+    public void ShowMethod(string method, LaunchMethodValidation validation, LaunchRecommendation recommendation, string migrationNote, string playerBetaMode)
     {
+        bool tuning = LaunchMethods.IsTuningMode(playerBetaMode);
         _loading = true;
         try
         {
             _segMethod.SetSelectedSilently(LaunchMethods.IndexOf(method));
+            _segMode.SetSelectedSilently(tuning ? 1 : 0);
         }
         finally
         {
@@ -110,23 +155,23 @@ public sealed class LaunchMethodControl : GamingDashboardBase
         }
 
         bool enhanced = LaunchMethods.IsEnhanced(method);
-        SetRow(_methodRows[0], LaunchMethods.DisplayName(method) + (enhanced ? "  ·  default" : migrationNote.Length > 0 ? "  ·  migrated" : string.Empty) +
-                               "  ·  " + validation.Status.ToLowerInvariant(),
-            !validation.Ready ? StrapPalette.Coral : enhanced ? StrapPalette.Emerald : StrapPalette.Blue,
-            (migrationNote.Length > 0 ? "Migrated from " + migrationNote + ".\n" : string.Empty) + "Validation: " + validation.Status + " · " + validation.Detail);
-        SetRow(_methodRows[1], LaunchMethods.Summary(method));
-        SetRow(_methodRows[2], LaunchMethods.Impact(method), enhanced ? StrapPalette.Emerald : StrapPalette.Blue);
+        bool playerBeta = LaunchMethods.IsPlayerBeta(method);
+        string differences = "What differs from a normal Roblox start:\n" + string.Join("\n", LaunchMethods.Differences(method, tuning));
+        _currentText = LaunchMethods.DisplayName(method) + (enhanced ? "  ·  default" : migrationNote.Length > 0 ? "  ·  migrated" : string.Empty) +
+                       (playerBeta ? "  ·  " + LaunchMethods.ModeName(method, tuning) : string.Empty) + "  ·  " + validation.Status.ToLowerInvariant();
+        _currentColor = !validation.Ready ? StrapPalette.Coral : enhanced ? StrapPalette.Emerald : StrapPalette.Blue;
+        _currentTip = (migrationNote.Length > 0 ? "Migrated from " + migrationNote + ".\n" : string.Empty) + "Validation: " + validation.Status + " · " + validation.Detail;
+        SetRow(_methodRows[0], _currentText, _currentColor, _currentTip);
+        SetRow(_methodRows[1], LaunchMethods.Summary(method), null, LaunchMethods.Summary(method) + "\n\n" + differences);
+        SetRow(_methodRows[2], LaunchMethods.Impact(method, tuning), enhanced ? StrapPalette.Emerald : StrapPalette.Blue, differences);
 
-        SetRow(_recommendRows[0], LaunchMethods.DisplayName(recommendation.Recommended), recommendation.Differs ? StrapPalette.Amber : StrapPalette.Emerald,
-            recommendation.Reason + "\n" + recommendation.Detail);
-        SetRow(_recommendRows[1], LaunchMethods.DisplayName(recommendation.Current) + (recommendation.Differs ? "  ·  differs" : "  ·  matches"), null);
-        SetRow(_recommendRows[2], recommendation.Reason, recommendation.Differs ? StrapPalette.Amber : null, recommendation.Reason + "\n" + recommendation.Detail);
-
-        SetRow(_restoreRows[0], "StrapData\\" + StrapSettings.FileName, StrapPalette.Muted);
-        SetRow(_restoreRows[1], "Config Backup (Engine & FastFlags)", StrapPalette.Muted,
-            "Config Backup exports every StrapData setting, including the launch method. An older version that cannot read a newer method uses its Enhanced default.");
-        SetRow(_restoreRows[2], LaunchMethods.DisplayName(LaunchMethods.Enhanced), StrapPalette.Muted);
+        SetRow(_recommendRows[0], LaunchMethods.DisplayName(recommendation.Recommended) + (recommendation.Differs ? "  ·  differs from current" : "  ·  current"),
+            recommendation.Differs ? StrapPalette.Amber : StrapPalette.Emerald, recommendation.Reason + "\n" + recommendation.Detail);
+        SetRow(_recommendRows[1], recommendation.Reason, recommendation.Differs ? StrapPalette.Amber : null, recommendation.Reason + "\n" + recommendation.Detail);
         _btnRestore.Enabled = !enhanced;
+
+        // v3.0 RobloxPlayerBeta Launch Mode: the active line is bright; it applies only to that method.
+        for (int i = 0; i < _modeLines.Length; i++) _modeLines[i].ForeColor = (i == 1) == tuning ? (playerBeta ? StrapPalette.Text : StrapPalette.Muted) : StrapPalette.Muted;
 
         // The matrix colors (set again here: a theme change repaints the labels' text color).
         for (int i = 0; i < _compat.Length; i++)
@@ -147,6 +192,39 @@ public sealed class LaunchMethodControl : GamingDashboardBase
         LayoutPage();
     }
 
+    /// <summary>
+    /// v3.0 launch validation and handler ownership (call after ShowMethod): a Launch Method
+    /// Mismatch turns the Current row coral; another copy or version owning roblox-player: shows
+    /// [Register This Version] with every warning in its tooltip.
+    /// </summary>
+    public void ShowLaunchChecks(LaunchMethodMismatch? mismatch, HandlerOwnership handler)
+    {
+        string text = _currentText;
+        Color? color = _currentColor;
+        string tip = _currentTip;
+        if (mismatch != null)
+        {
+            text = LaunchMethodMismatch.Title + "  ·  expected " + mismatch.Expected + ", actual " + mismatch.Actual;
+            color = StrapPalette.Coral;
+            tip = mismatch.Text + "\n\nLaunch of " + mismatch.Record.StartedUtc.ToLocalTime().ToString("d MMM HH:mm", System.Globalization.CultureInfo.CurrentCulture) + ": " +
+                  (mismatch.Record.ExeName.Length > 0 ? mismatch.Record.ExeName + " in " + mismatch.Record.ExeFolder : "executable not recorded") + "\n\n" + tip;
+        }
+        else if (handler.Warn)
+        {
+            text += "  ·  ⚠ browser links: " + handler.Status.ToLowerInvariant();
+            color = StrapPalette.Amber;
+        }
+
+        tip += "\n\nBrowser links (roblox-player:): " + handler.Status + "\n" + handler.Detail;
+        SetRow(_methodRows[0], text, color, tip);
+
+        _btnRegister.Visible = handler.Warn;
+        Tips.SetToolTip(_btnRegister, string.Join("\n", handler.Warnings) +
+                                      "\n\nMakes Play on Roblox.com open this copy (" + AppBrand.DisplayVersion + ") with this copy's launch method and settings. " +
+                                      "Reversible: turning the bootstrapper off (Appearance) gives the links back to Roblox.");
+        LayoutPage();
+    }
+
     protected override void LayoutPage()
     {
         if (_compat == null) return; // During construction.
@@ -164,10 +242,13 @@ public sealed class LaunchMethodControl : GamingDashboardBase
             _compatCard.SetBounds(0, y, width, S(RowBHeight));
             y += S(RowBHeight) + gap;
             _recommendCard.SetBounds(0, y, half, S(RowCHeight));
-            _restoreCard.SetBounds(half + gap, y, width - half - gap, S(RowCHeight));
+            _modeCard.SetBounds(half + gap, y, width - half - gap, S(RowCHeight));
 
-            int segWidth = Math.Min(_segMethod.PreferredContentWidth(), _methodCard.Width - S(32));
+            int registerWidth = TextRenderer.MeasureText(_btnRegister.Text, _btnRegister.Font).Width + S(36);
+            int segRoom = _methodCard.Width - S(32) - (_btnRegister.Visible ? registerWidth + S(12) : 0);
+            int segWidth = Math.Min(_segMethod.PreferredContentWidth(), segRoom);
             _segMethod.SetBounds(S(16), _methodCard.ContentTop, segWidth, S(32));
+            _btnRegister.SetBounds(_methodCard.Width - S(16) - registerWidth, _methodCard.ContentTop, registerWidth, S(32));
 
             int buttonsTop = _methodCard.Height - S(14) - S(32);
             int restoreWidth = TextRenderer.MeasureText(_btnRestore.Text, _btnRestore.Font).Width + S(36);
@@ -201,18 +282,40 @@ public sealed class LaunchMethodControl : GamingDashboardBase
 
             Place(_compatHeader, cTop, S(20));
             for (int k = 0; k < _compatHeader.Length; k++) Fit(_compatHeader[k], _headerText[k]);
+            int ry0 = cTop + S(22);
             for (int i = 0; i < _compat.Length; i++)
             {
                 LaunchFeature f = LaunchMethods.Compatibility[i];
-                Place(_compat[i], cTop + S(22) + i * S(22), S(22));
+                if (i == 0)
+                {
+                    // v3.0 Experience: two wrapped lines, never cut.
+                    Place(_compat[0], ry0, S(ExperienceHeight));
+                    Fit(_compat[0][0], f.Feature);
+                    _compat[0][1].Text = f.Enhanced;
+                    _compat[0][2].Text = f.PlayerBeta;
+                    _compat[0][3].Text = f.Standard;
+                    continue;
+                }
+
+                Place(_compat[i], ry0 + S(ExperienceHeight + 2) + (i - 1) * S(MatrixPitch), S(MatrixPitch));
                 Fit(_compat[i][0], f.Feature);
                 Fit(_compat[i][1], f.Enhanced);
                 Fit(_compat[i][2], f.PlayerBeta);
                 Fit(_compat[i][3], f.Standard);
             }
 
-            LayoutRows(_recommendCard, _recommendRows, 24, 0.26);
-            LayoutRows(_restoreCard, _restoreRows, 24, 0.32);
+            LayoutRows(_recommendCard, _recommendRows, 24, 0.24);
+
+            // v3.0 RobloxPlayerBeta Launch Mode: the choice and one line per mode.
+            int mInner = _modeCard.Width - S(32);
+            _segMode.SetBounds(S(16), _modeCard.ContentTop - S(4), Math.Min(_segMode.PreferredContentWidth(), mInner), S(28));
+            int lineTop = _modeCard.ContentTop + S(28);
+            int lineH = StrapFonts.Small.Height + S(2);
+            for (int i = 0; i < _modeLines.Length; i++)
+            {
+                _modeLines[i].SetBounds(S(16), lineTop + i * lineH, mInner, lineH);
+                Fit(_modeLines[i], _modeText[i]);
+            }
         }
         finally
         {

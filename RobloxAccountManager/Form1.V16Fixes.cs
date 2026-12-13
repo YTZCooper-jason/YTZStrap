@@ -15,7 +15,7 @@ public partial class Form1
 
     private static int RunningRobloxCount()
     {
-        Process[] processes = Process.GetProcessesByName("RobloxPlayerBeta");
+        Process[] processes = RobloxProcessIdentity.GetGameProcesses();
         foreach (Process p in processes) p.Dispose();
         return processes.Length;
     }

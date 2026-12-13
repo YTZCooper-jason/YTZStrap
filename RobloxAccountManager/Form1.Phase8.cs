@@ -74,7 +74,7 @@ public partial class Form1
     // Streamer Privacy Mode
     // =====================================================================
 
-    private bool YtzPrivacy => _strapSettings?.StreamerPrivacy == true;
+    private bool YtzPrivacy => _strapSettings?.StreamerPrivacy == true || PrivacyMode.Active; // v3.0: Privacy Mode hides names too
 
     /// <summary>"YTZ***" while Streamer Privacy Mode is on; the name itself otherwise.</summary>
     private string YtzName(string? name)

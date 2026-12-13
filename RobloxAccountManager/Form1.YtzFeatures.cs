@@ -808,7 +808,7 @@ public partial class Form1
         Process[] processes;
         try
         {
-            processes = Process.GetProcessesByName("RobloxPlayerBeta");
+            processes = RobloxProcessIdentity.GetGameProcesses();
         }
         catch
         {

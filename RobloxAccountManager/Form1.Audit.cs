@@ -36,6 +36,12 @@ public partial class Form1
             WindowState = FormWindowState.Normal;
             report.AppendLine(AppBrand.WindowTitle + " layout audit  " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
             report.AppendLine("Window " + Width + " x " + Height + " (client " + ClientSize.Width + " x " + ClientSize.Height + "), DPI " + DeviceDpi);
+            // v3.0: start-up settings initialization check (the saved values must be the ones in effect).
+            bool methodOk = LaunchMethods.Parse(_strapSettings.LaunchMethod) == RobloxLauncher.Method;
+            bool privacyOk = _strapSettings.PrivacyModeOn == PrivacyMode.Active;
+            report.AppendLine((methodOk && privacyOk ? "PASS  " : "FAIL  ") + "settings in effect: launch method " + RobloxLauncher.Method + " (saved " + LaunchMethods.Parse(_strapSettings.LaunchMethod) +
+                              "), RobloxPlayerBeta tuning " + RobloxLauncher.PlayerBetaTuning + ", Privacy Mode " + PrivacyMode.Active + " (saved " + _strapSettings.PrivacyModeOn + ")");
+            if (!methodOk || !privacyOk) problems++;
             report.AppendLine();
 
             foreach (string mode in new[] { AppModeSolo, AppModeMultiAlt })
@@ -73,6 +79,7 @@ public partial class Form1
                         if (page == tabYtzGaming || page == tabYtzGpuProfiles) await WaitForYtzGamingSampleAsync(); // v2.7
                         await WaitForYtzV28PageAsync(page); // v2.8: Intelligence, Graphics, Launch Method
                         await WaitForYtzV29PageAsync(page); // v2.9: Compatibility, Insights
+                        await WaitForYtzV30PageAsync(page); // v3.0: Launches, Audit, Network, Data, Changes
                         string name = (mode == AppModeSolo ? "Solo" : "MultiAlt") + " - " + _strapSections[s].Title + " - " + _strapSections[s].Pages[p].Label;
                         List<string> found = AuditYtzPage(page);
                         if (page == tabYtzWinOpt) found.AddRange(AuditYtzWinOptButtonLabels()); // v2.2: both labels fit
@@ -209,6 +216,7 @@ public partial class Form1
         problems += await Check(new GameProfilesDialog(demoProfiles, new[] { "Competitive", "Grind" }, new[] { "Vanilla", "Sunset" },
             new[] { ("Demo Obby", 1818L) }, (_, _) => { }), "Window - Per-Game Profiles (v1.9)");
         problems += await Check(new WindowsOptimizationConsentDialog(), "Window - Windows Optimization Consent (v2.1-v2.2)"); // shown only, never accepted
+        problems += await AuditYtzV30WindowsAsync(Check); // v3.0: Learn More, Privacy Mode, Preview Uninstall, Transparency Wizard
         return problems;
     }
 

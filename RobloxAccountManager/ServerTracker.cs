@@ -170,11 +170,11 @@ public sealed class ServerTracker : IDisposable
 
     private static HttpClient CreateHttp()
     {
-        var http = new HttpClient(new HttpClientHandler
+        var http = new HttpClient(NetworkActivityHandler.Wrap(new HttpClientHandler // v3.0: Network Activity
         {
             UseCookies = false,
             AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate
-        })
+        }, TrustCatalog.FeatureServers))
         {
             Timeout = TimeSpan.FromSeconds(6)
         };

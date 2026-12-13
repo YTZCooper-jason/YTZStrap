@@ -110,6 +110,7 @@ public static class GpuDetector
     /// <summary>The cached report, refreshed when older than CacheLifetime (or when forced).</summary>
     public static GpuReport Read(bool force = false)
     {
+        DataAccessLog.Note("gpu-info"); // v3.0 Data Access Viewer
         lock (Gate)
         {
             if (!force && _cached.TakenUtc != DateTime.MinValue && DateTime.UtcNow - _cached.TakenUtc < CacheLifetime) return _cached;

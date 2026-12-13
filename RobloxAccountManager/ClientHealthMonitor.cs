@@ -102,6 +102,7 @@ public sealed class ClientHealthMonitor
     /// <summary>One full sample (blocking; call off the UI thread). Never throws for a single failed check.</summary>
     public ClientHealthSnapshot Sample(ClientHealthInputs inputs)
     {
+        DataAccessLog.Note("counters"); // v3.0 Data Access Viewer
         var items = new List<HealthItem>();
         ResourceSummary resources = SystemMonitor.GetSummary();
         RefreshSlowChecks(inputs);
@@ -362,7 +363,7 @@ public sealed class ClientHealthMonitor
             try
             {
                 using var process = System.Diagnostics.Process.GetProcessById(pid);
-                if (!process.HasExited && string.Equals(process.ProcessName, ProcessHelper.RobloxProcessName, StringComparison.OrdinalIgnoreCase)) return pid;
+                if (!process.HasExited && RobloxProcessIdentity.IsGameProcessName(process.ProcessName)) return pid;
             }
             catch
             {

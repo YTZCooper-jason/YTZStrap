@@ -185,6 +185,7 @@ public sealed class SoloBoostEngine : IDisposable
             foreach (int pid in soloMainPids)
             {
                 if (pid <= 0 || !IsRobloxPlayer(pid)) continue;
+                if (ProcessTuner.IsUntouchedClient(pid)) continue; // v3.0: RobloxPlayerBeta Compatibility Mode: no priority, EcoQoS, timer or trim
                 live.Add(pid);
 
                 if (!_clients.TryGetValue(pid, out BoostedClient? client))
@@ -219,7 +220,8 @@ public sealed class SoloBoostEngine : IDisposable
     private static bool IsRobloxPlayer(int pid)
     {
         string? image = IsolatedClientManager.TryGetImagePath(pid);
-        return image != null && string.Equals(Path.GetFileName(image), "RobloxPlayerBeta.exe", StringComparison.OrdinalIgnoreCase);
+        // v3.0 Unified Roblox Client Identity: any game client identity, not only RobloxPlayerBeta.exe.
+        return image != null && RobloxProcessIdentity.IsGameProcessName(Path.GetFileNameWithoutExtension(image));
     }
 
     private static DateTime? TryGetStartUtc(int pid)

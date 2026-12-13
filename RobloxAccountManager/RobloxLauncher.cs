@@ -1,4 +1,4 @@
-// === PART 1 OF 3: START ===
+﻿// === PART 1 OF 3: START ===
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Globalization;
@@ -110,6 +110,13 @@ public static partial class RobloxLauncher
 
     private static string _method = LaunchMethods.Enhanced;
 
+    /// <summary>
+    /// v3.0 RobloxPlayerBeta Launch Mode: false = Compatibility Mode (the default: the client is
+    /// never branded, tuned, trimmed or timer-boosted), true = Compatibility + Tuning (tuned as
+    /// usual, still never branded). Set by Form1 and the bootstrapper from StrapSettings.
+    /// </summary>
+    public static bool PlayerBetaTuning { get; set; }
+
     /// <summary>v2.8 compatibility: true when the method starts Roblox's own (stock) client.</summary>
     public static bool StandardLaunch => LaunchMethods.UsesStockClient(_method);
 
@@ -136,6 +143,31 @@ public static partial class RobloxLauncher
             if (LaunchedPids.Count > 256) LaunchedPids.Clear();
         }
 
+        // v3.0 RobloxPlayerBeta Launch Mode: the stock client keeps Roblox's identity (title, icon)
+        // and, in Compatibility Mode, is left exactly as Roblox started it. Shared with the app when
+        // the bootstrapper (browser link) starts it.
+        if (pid is int stockPid && LaunchMethods.IsPlayerBeta(method))
+        {
+            try
+            {
+                ProcessTuner.MarkStockClient(stockPid, PlayerBetaTuning);
+            }
+            catch
+            {
+                // Never fails a launch.
+            }
+        }
+
+        // v3.0 Launch History / Live Launch Monitor: every start and hand-off is recorded.
+        try
+        {
+            LaunchMonitor.Started(method, pid, CurrentLaunch?.PlaceId ?? 0);
+        }
+        catch
+        {
+            // History never fails a launch.
+        }
+
         try
         {
             ClientStarted?.Invoke(LaunchMethods.Parse(method));
@@ -145,6 +177,40 @@ public static partial class RobloxLauncher
             // A listener's problem never fails a launch.
         }
     }
+
+    /// <summary>
+    /// v3.0 Standard Launch tracking: the client Roblox's launcher started for a hand-off (found by
+    /// LaunchMonitor by parent process and start time) is recorded as that launch's, so Detected
+    /// Launch Method, the Compatibility verification and Solo Strap protection see it.
+    /// </summary>
+    public static void AttributeHandOff(int pid, string method)
+    {
+        lock (LaunchNotesGate)
+        {
+            LaunchedPids[pid] = LaunchMethods.Parse(method);
+        }
+
+        try
+        {
+            if (SoloMainLaunches) ProcessTuner.ProtectMainPid(pid, "Solo Standard launch");
+        }
+        catch
+        {
+            // Protection is best effort.
+        }
+
+        try
+        {
+            HandOffAttributed?.Invoke(pid);
+        }
+        catch
+        {
+            // A listener's problem never fails a launch.
+        }
+    }
+
+    /// <summary>v3.0: raised when a Standard hand-off was linked to its client (pid).</summary>
+    public static event Action<int>? HandOffAttributed;
 
     /// <summary>v2.9: the method that started this pid in this session, or null.</summary>
     public static string? LaunchedBy(int pid)
@@ -218,7 +284,7 @@ public static partial class RobloxLauncher
     }
 
     // UseCookies = false so the Cookie header is controlled manually per request.
-    private static readonly HttpClient Http = new(new HttpClientHandler { UseCookies = false })
+    private static readonly HttpClient Http = new(NetworkActivityHandler.Wrap(new HttpClientHandler { UseCookies = false }, TrustCatalog.FeatureLaunch)) // v3.0: Network Activity
     {
         Timeout = TimeSpan.FromSeconds(30)
     };
@@ -1753,6 +1819,34 @@ public static partial class RobloxLauncher
     {
         LiveClientGuard.ThrowIfLaunchBlocked(); // v1.8: before any ticket request
 
+        // v3.0 Launch History: one attempt per launch (account alias and place, never the cookie).
+        LaunchContextInfo? context = CurrentLaunch;
+        LaunchMonitor.Begin(context?.Alias ?? "Cookie launch", context?.PlaceId ?? PlaceIdOf(placeLauncherUrl), _method, "Account launch");
+        try
+        {
+            await LaunchClientCoreAsync(cookie, ticketReferer, placeLauncherUrl, browserTrackerId);
+        }
+        catch (Exception ex)
+        {
+            LaunchMonitor.Fail(ex);
+            throw;
+        }
+    }
+
+    /// <summary>v3.0: the place id in a PlaceLauncher URL (placeId=…), or 0.</summary>
+    private static long PlaceIdOf(string placeLauncherUrl)
+    {
+        int i = placeLauncherUrl.IndexOf("placeId=", StringComparison.OrdinalIgnoreCase);
+        if (i < 0) return 0;
+        string rest = placeLauncherUrl[(i + 8)..];
+        int end = 0;
+        while (end < rest.Length && char.IsDigit(rest[end])) end++;
+        return long.TryParse(rest[..end], NumberStyles.None, CultureInfo.InvariantCulture, out long id) ? id : 0;
+    }
+
+    private static async Task LaunchClientCoreAsync(string cookie, string ticketReferer, string placeLauncherUrl, long browserTrackerId)
+    {
+
         // v1.9: build / refresh the isolated YTZStrap client off the UI thread (once per Roblox
         // version), so the pre-launch hooks and StartClient find it ready.
         // v2.8: not for the RobloxPlayerBeta / Standard Roblox Launch, which start Roblox's own client.
@@ -1781,9 +1875,13 @@ public static partial class RobloxLauncher
     private static void StartClient(string ticket, string placeLauncherUrl, long savedBrowserTrackerId)
     {
         LiveClientGuard.ThrowIfLaunchBlocked(); // v1.8: --no-background-tune never starts a client
+        DataAccessLog.Note("roblox-install"); // v3.0 Data Access Viewer: Roblox's install folder is read to start the client
         // v2.6.1: Fullscreen = false right before the client reads GlobalBasicSettings_13.xml,
         // even if Roblox rewrote the file since the graphics profile was switched. Never throws.
-        LastWindowedBootNote = EnsureWindowedBoot();
+        // v3.0: not for the RobloxPlayerBeta Launch (both modes): Roblox's settings file stays as the user left it.
+        LastWindowedBootNote = LaunchMethods.IsPlayerBeta(_method)
+            ? "Skipped: RobloxPlayerBeta Launch leaves " + GlobalSettingsFileName + " untouched."
+            : EnsureWindowedBoot();
 
         // v2.9 Standard Roblox Launch: the same ticket and place as a roblox-player: link, handed to
         // Roblox's own launcher. While another Roblox client runs, Roblox's launcher can stop on its
@@ -1831,6 +1929,7 @@ public static partial class RobloxLauncher
                 UseShellExecute = true
             });
 
+            LaunchMonitor.Started(_method, null); // v3.0: handed to the registered roblox-player: handler
             return;
         }
 

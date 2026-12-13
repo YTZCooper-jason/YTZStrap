@@ -26,7 +26,7 @@ public partial class Form1
     private PerformanceIntelligenceControl ytzIntelView = null!;
     private GraphicsPreferenceControl ytzGraphicsView = null!;
     private LaunchMethodControl ytzLaunchView = null!;
-    private PrivacySecurityControl ytzPrivacyView = null!;
+    private PrivacyCentreControl ytzPrivacyView = null!; // v3.0: with Privacy Mode
     private DateTime _ytzGraphicsShownUtc = DateTime.MinValue;
     private bool _ytzGraphicsRefreshing;
 
@@ -59,14 +59,17 @@ public partial class Form1
         ytzLaunchView.MethodSelected += (_, method) => SetYtzLaunchMethod(method);
         ytzLaunchView.ValidateRequested += (_, _) => ValidateYtzLaunchMethod();
         ytzLaunchView.RestoreDefaultRequested += (_, _) => SetYtzLaunchMethod(LaunchMethods.Enhanced, confirm: false);
+        ytzLaunchView.PlayerBetaModeSelected += (_, mode) => SetYtzPlayerBetaMode(mode); // v3.0
+        ytzLaunchView.RegisterHandlerRequested += (_, _) => RegisterYtzThisVersion(); // v3.0
         tabYtzLaunchMethod.Controls.Add(ytzLaunchView);
 
         tabYtzPrivacy = NewStrapPage("tabYtzPrivacy", "Privacy & Security");
-        ytzPrivacyView = new PrivacySecurityControl { Name = "ytzPrivacySecurity", Bounds = bounds };
+        ytzPrivacyView = new PrivacyCentreControl { Name = "ytzPrivacySecurity", Bounds = bounds };
         tabYtzPrivacy.Controls.Add(ytzPrivacyView);
 
-        // v2.8 Launch Method: the saved choice applies to every launch from the start.
-        RobloxLauncher.Method = _strapSettings.LaunchMethod;
+        // v3.0 fix: the saved launch method is applied by ApplyYtzLoadedRuntimeSettings right after
+        // strap_settings.json is loaded. Assigning it here (the page is built before the load) put
+        // the built-in Enhanced default into effect for every launch from the app.
 
         tabMain.SelectedIndexChanged += async (_, _) =>
         {
@@ -430,7 +433,8 @@ public partial class Form1
     {
         if (ytzLaunchView == null) return;
         YtzLaunchState state = ReadYtzLaunchState(detectProcesses: false);
-        ytzLaunchView.ShowMethod(_strapSettings.LaunchMethod, state.Report.Summary, state.Recommendation, _strapSettings.LaunchMethodMigratedFrom);
+        ytzLaunchView.ShowMethod(_strapSettings.LaunchMethod, state.Report.Summary, state.Recommendation, _strapSettings.LaunchMethodMigratedFrom, _strapSettings.PlayerBetaLaunchMode);
+        ytzLaunchView.ShowLaunchChecks(state.Mismatch, state.Handler); // v3.0
         ShowYtzLaunchCompatibility(state);
     }
 
@@ -453,7 +457,10 @@ public partial class Form1
                 text.AppendLine("  •  " + f.Feature + ": " + f.For(next));
             }
 
-            text.AppendLine().AppendLine("Kept: account launches, Process Tuner, Solo Game Boost, sessions, Discord, health and Gaming Performance.");
+            // v3.0: exactly what differs from a normal Roblox start with the new method (and its mode).
+            text.AppendLine().AppendLine("With this method:");
+            foreach (string d in LaunchMethods.Differences(next, RobloxLauncher.PlayerBetaTuning)) text.AppendLine("  •  " + d);
+            text.AppendLine().AppendLine("Kept: account launches, sessions, Discord, health, diagnostics and Launch History.");
             text.AppendLine().Append("Nothing is deleted. Restore Default switches back at any time.");
             if (MessageBox.Show(this, text.ToString(), "Launch Method", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
             {
@@ -463,6 +470,7 @@ public partial class Form1
         }
 
         _strapSettings.LaunchMethod = next;
+        _strapSettings.LaunchMethodChangedUtc = DateTime.UtcNow; // v3.0: older launches no longer count for the mismatch check
         if (StartupOptions.LayoutAuditFolder == null) SaveStrapSettings();
         RobloxLauncher.Method = next;
         ShowYtzLaunchMethod();
@@ -470,11 +478,59 @@ public partial class Form1
         lblStatus.Text = "Launch method: " + LaunchMethods.DisplayName(next) + " from the next launch · " + v.Status.ToLowerInvariant() + ".";
     }
 
+    /// <summary>v3.0 RobloxPlayerBeta Launch Mode (Compatibility Mode or Compatibility + Tuning), from the next launch.</summary>
+    private void SetYtzPlayerBetaMode(string mode)
+    {
+        bool tuning = LaunchMethods.IsTuningMode(mode);
+        _strapSettings.PlayerBetaLaunchMode = tuning ? LaunchMethods.ModeTuning : LaunchMethods.ModeCompatibility;
+        if (StartupOptions.LayoutAuditFolder == null) SaveStrapSettings();
+        RobloxLauncher.PlayerBetaTuning = tuning;
+        ShowYtzLaunchMethod();
+        lblStatus.Text = "RobloxPlayerBeta Launch Mode: " + LaunchMethods.ModeName(LaunchMethods.PlayerBeta, tuning) + " from the next RobloxPlayerBeta launch" +
+                         (LaunchMethods.IsPlayerBeta(_strapSettings.LaunchMethod) ? "." : " (the current method is " + LaunchMethods.DisplayName(_strapSettings.LaunchMethod) + ").");
+    }
+    /// <summary>
+    /// v3.0 [Register This Version]: roblox-player: links open this copy, so browser launches follow
+    /// its launch method and settings. Same registration as the Appearance bootstrapper switch.
+    /// </summary>
+    private void RegisterYtzThisVersion()
+    {
+        HandlerOwnership before = BootstrapLauncher.ReadHandlerOwnership();
+        if (StartupOptions.LayoutAuditFolder != null) return;
+        string question = string.Join(Environment.NewLine, before.Warnings) + Environment.NewLine + Environment.NewLine +
+                          "Register this copy (" + AppBrand.DisplayVersion + ", " + Path.Combine(ClientKinds.PortableFolder(BootstrapLauncher.ExecutablePath), Path.GetFileName(BootstrapLauncher.ExecutablePath)) +
+                          ") as the roblox-player: handler?" + Environment.NewLine + Environment.NewLine +
+                          "Play on Roblox.com will then follow this copy's launch method (" + LaunchMethods.DisplayName(_strapSettings.LaunchMethod) + ") and settings. " +
+                          "Turning the bootstrapper off (Appearance) gives the links back to Roblox.";
+        if (MessageBox.Show(this, question, "Register This Version", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button1) != DialogResult.Yes) return;
+
+        bool ok = BootstrapLauncher.RegisterProtocol(out string message);
+        if (ok)
+        {
+            _strapSettings.Phase2Bootstrapper = true;
+            SaveStrapSettings();
+            _strapLoadingUi = true;
+            try
+            {
+                if (chkStrapP2Bootstrapper != null) chkStrapP2Bootstrapper.Checked = true;
+            }
+            finally
+            {
+                _strapLoadingUi = false;
+            }
+        }
+
+        UpdateStrapProtocolState();
+        ShowYtzLaunchMethod();
+        lblStatus.Text = (ok ? "✓ " : string.Empty) + message;
+    }
+
     private void ValidateYtzLaunchMethod()
     {
         YtzLaunchState state = ReadYtzLaunchState(detectProcesses: true);
         LaunchMethodValidation v = state.Report.Summary;
-        ytzLaunchView.ShowMethod(_strapSettings.LaunchMethod, v, state.Recommendation, _strapSettings.LaunchMethodMigratedFrom);
+        ytzLaunchView.ShowMethod(_strapSettings.LaunchMethod, v, state.Recommendation, _strapSettings.LaunchMethodMigratedFrom, _strapSettings.PlayerBetaLaunchMode);
+        ytzLaunchView.ShowLaunchChecks(state.Mismatch, state.Handler); // v3.0
         ShowYtzLaunchCompatibility(state);
         lblStatus.Text = (v.Ready ? "✓ " : "") + LaunchMethods.DisplayName(_strapSettings.LaunchMethod) + ": " + v.Status + " · " + v.Detail +
                          (state.Recommendation.Differs ? "  Recommended: " + LaunchMethods.DisplayName(state.Recommendation.Recommended) + "." : string.Empty);

@@ -379,14 +379,14 @@ public sealed class WhatsNewDialog : StrapDialogBase
 {
     public static readonly IReadOnlyList<(string Title, string Text)> Highlights = new[]
     {
-        // v2.9 highlights: Performance Intelligence Refinement & Launch Compatibility (with the v2.8 essentials).
-        ("RobloxPlayerBeta Launch", "Appearance > Launch Method: a third method that starts RobloxPlayerBeta.exe directly, for FPS counters, overlays and scripts."),
-        ("Launch Compatibility", "Appearance > Compatibility: validation with repairs, detected Roblox processes and tools, and the recommended method."),
-        ("Compatibility Matrix", "Compare Enhanced, RobloxPlayerBeta and Standard feature by feature before you switch. v2.8 Standard is migrated."),
-        ("Graphics Assignment", "Windows & Gaming > Graphics: Current GPU, Recommended GPU, Expected Impact, and validation by measurement."),
-        ("Insights & Trends", "Windows & Gaming > Insights: trends of your scores, why you are limited, confidence, and NVIDIA / AMD / Intel tips."),
-        ("Transparency", "About > Transparency: launch methods, backups, data, cookies, diagnostics and reports, in plain words."),
-        ("Performance Intelligence (v2.8)", "Limiter detection, one-click fixes, verification history and the Graphics Preference Manager, all restorable.")
+        // v3.0 highlights: Trust Through Transparency.
+        ("Security & Transparency", "A new sidebar section: Privacy, Transparency, Security Audit, Network, Data Access and Changes, all in one place."),
+        ("Privacy Mode", "One switch: only Roblox is contacted, Discord, webhooks, ipinfo.io and update checks stop, names are hidden. Reversible."),
+        ("Security Audit", "Checks cookie encryption, the password lock, backups, restore, folder permissions, the release and links, with fixes."),
+        ("Network Activity", "Every request YTZStrap makes: host, feature, status, time and size. Never cookies, headers or contents."),
+        ("Launches", "Every launch with stages and timings. RobloxPlayerBeta Launch now runs as plain Roblox by default (Compatibility Mode)."),
+        ("Change Ledger", "Every change YTZStrap made on this PC, with Restore This Change and Preview Uninstall."),
+        ("Transparency Report", "One scrubbed .md / .html file: launches, audit, network, data, changes and privacy settings. Never uploaded.")
     };
 
     /// <summary>

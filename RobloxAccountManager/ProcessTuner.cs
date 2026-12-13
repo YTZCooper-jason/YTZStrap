@@ -172,7 +172,20 @@ public sealed class ProcessTuner : IDisposable
         public int Pid { get; set; }
         public DateTime StartUtc { get; set; }
         public string Source { get; set; } = string.Empty;
+
+        // v3.0: false for a RobloxPlayerBeta Launch client that is only listed for Stock (files
+        // written by v1.9-v2.9 have no such field and stay protected Main clients).
+        public bool Main { get; set; } = true;
+
+        // v3.0 RobloxPlayerBeta Launch Mode: StockCompatibility or StockTuning; empty otherwise.
+        public string Stock { get; set; } = string.Empty;
     }
+
+    /// <summary>v3.0: a RobloxPlayerBeta Launch client in Compatibility Mode: never tuned, trimmed, branded or moved.</summary>
+    public const string StockCompatibility = "Compatibility";
+
+    /// <summary>v3.0: a RobloxPlayerBeta Launch client in Compatibility + Tuning: tuned as usual, never branded.</summary>
+    public const string StockTuning = "Tuning";
 
     /// <summary>
     /// v1.9: StrapData\main_pids.json, shared with the browser-link (roblox-player:) process so a
@@ -190,8 +203,33 @@ public sealed class ProcessTuner : IDisposable
     {
         if (pid <= 0) return;
 
-        var entry = new ProtectedMainEntry { Pid = pid, StartUtc = TryGetStartUtc(pid) ?? DateTime.MinValue, Source = source };
-        ProtectedMain[pid] = entry;
+        if (ProtectedMain.TryGetValue(pid, out ProtectedMainEntry? existing))
+        {
+            existing.Main = true; // v3.0: keeps a Stock mark set earlier
+            existing.Source = source;
+        }
+        else
+        {
+            ProtectedMain[pid] = new ProtectedMainEntry { Pid = pid, StartUtc = TryGetStartUtc(pid) ?? DateTime.MinValue, Source = source };
+        }
+
+        PersistProtectedMain();
+    }
+
+    /// <summary>
+    /// v3.0 RobloxPlayerBeta Launch Mode: records pid as a stock RobloxPlayerBeta Launch client,
+    /// shared with the browser-link process like the Main set. Every such client keeps Roblox's own
+    /// window title and icon; in Compatibility Mode (tuning false) it is also never tuned, trimmed,
+    /// timer-boosted, Eco-Purged, auto-minimized, muted or moved: it runs as Roblox started it.
+    /// </summary>
+    public static void MarkStockClient(int pid, bool tuning)
+    {
+        if (pid <= 0) return;
+        ProtectedMainEntry entry = ProtectedMain.GetOrAdd(pid, p => new ProtectedMainEntry
+        {
+            Pid = p, StartUtc = TryGetStartUtc(p) ?? DateTime.MinValue, Source = "RobloxPlayerBeta Launch", Main = false
+        });
+        entry.Stock = tuning ? StockTuning : StockCompatibility;
         PersistProtectedMain();
     }
 
@@ -200,14 +238,37 @@ public sealed class ProcessTuner : IDisposable
     {
         if (pid <= 0) return false;
         RefreshProtectedMain();
-        return ProtectedMain.ContainsKey(pid);
+        return ProtectedMain.TryGetValue(pid, out ProtectedMainEntry? e) && e.Main;
     }
 
     /// <summary>v1.9: every live protected Main PID.</summary>
     public static HashSet<int> GetProtectedMainPids()
     {
         RefreshProtectedMain();
-        return new HashSet<int>(ProtectedMain.Keys);
+        return new HashSet<int>(ProtectedMain.Values.Where(e => e.Main).Select(e => e.Pid));
+    }
+
+    /// <summary>v3.0: a RobloxPlayerBeta Launch client (either mode): Roblox's own window title and icon are kept.</summary>
+    public static bool IsStockClient(int pid)
+    {
+        if (pid <= 0) return false;
+        RefreshProtectedMain();
+        return ProtectedMain.TryGetValue(pid, out ProtectedMainEntry? e) && e.Stock.Length > 0;
+    }
+
+    /// <summary>v3.0: a RobloxPlayerBeta Launch client in Compatibility Mode: nothing touches the process or its window.</summary>
+    public static bool IsUntouchedClient(int pid)
+    {
+        if (pid <= 0) return false;
+        RefreshProtectedMain();
+        return ProtectedMain.TryGetValue(pid, out ProtectedMainEntry? e) && e.Stock == StockCompatibility;
+    }
+
+    /// <summary>v3.0: every live Compatibility Mode client.</summary>
+    public static HashSet<int> GetUntouchedPids()
+    {
+        RefreshProtectedMain();
+        return new HashSet<int>(ProtectedMain.Values.Where(e => e.Stock == StockCompatibility).Select(e => e.Pid));
     }
 
     private static DateTime? TryGetStartUtc(int pid)
@@ -245,7 +306,13 @@ public sealed class ProcessTuner : IDisposable
                     List<ProtectedMainEntry>? shared = JsonSerializer.Deserialize<List<ProtectedMainEntry>>(File.ReadAllText(path));
                     foreach (ProtectedMainEntry entry in shared ?? new List<ProtectedMainEntry>())
                     {
-                        if (entry.Pid > 0) ProtectedMain.TryAdd(entry.Pid, entry);
+                        if (entry.Pid <= 0) continue;
+                        if (!ProtectedMain.TryAdd(entry.Pid, entry) && ProtectedMain.TryGetValue(entry.Pid, out ProtectedMainEntry? mine))
+                        {
+                            // v3.0: merge what the other process knows (Main and Stock marks).
+                            mine.Main |= entry.Main;
+                            if (mine.Stock.Length == 0) mine.Stock = entry.Stock;
+                        }
                     }
                 }
             }
@@ -362,7 +429,7 @@ public sealed class ProcessTuner : IDisposable
 
         try
         {
-            processes = Process.GetProcessesByName(RobloxProcessName);
+            processes = RobloxProcessIdentity.GetGameProcesses();
             DateTime now = DateTime.UtcNow;
 
             int foregroundPid = GetForegroundRobloxPid();
@@ -452,6 +519,7 @@ public sealed class ProcessTuner : IDisposable
                 }
 
                 if (IsInBootGrace(process)) continue;
+                if (IsUntouchedClient(pid)) continue; // v3.0 RobloxPlayerBeta Compatibility Mode: as Roblox started it
 
                 tracked.TryGetValue(pid, out TrackedClient? client);
                 bool isMain = client?.IsMain == true || IsProtectedMain(pid); // v1.9: Solo launches
@@ -559,7 +627,7 @@ public sealed class ProcessTuner : IDisposable
 
         try
         {
-            processes = Process.GetProcessesByName(RobloxProcessName);
+            processes = RobloxProcessIdentity.GetGameProcesses();
             DateTime now = DateTime.UtcNow;
             int foregroundPid = GetForegroundRobloxPid();
             if (foregroundPid != 0) _lastForegroundUtc[foregroundPid] = now;
@@ -573,6 +641,7 @@ public sealed class ProcessTuner : IDisposable
 
                     if (tracked.TryGetValue(pid, out TrackedClient? client) && client.IsMain) continue;
                     if (IsProtectedMain(pid)) continue; // v1.9: Solo / Main-tagged clients are never trimmed
+                    if (IsUntouchedClient(pid)) continue; // v3.0: RobloxPlayerBeta Compatibility Mode
                     if (IsInBootGrace(process) || IsForegroundOrRecent(pid, now)) continue;
 
                     long saved = TrimProcess(process);
@@ -619,7 +688,7 @@ public sealed class ProcessTuner : IDisposable
         {
             try
             {
-                processes = Process.GetProcessesByName(RobloxProcessName);
+                processes = RobloxProcessIdentity.GetGameProcesses();
                 RestoreAll(processes.ToList(), tracked);
             }
             catch
@@ -1029,7 +1098,7 @@ public sealed class ProcessTuner : IDisposable
             if (pid == 0) return 0;
 
             using Process process = Process.GetProcessById((int)pid);
-            return string.Equals(process.ProcessName, RobloxProcessName, StringComparison.OrdinalIgnoreCase)
+            return RobloxProcessIdentity.IsGameProcessName(process.ProcessName)
                 ? (int)pid
                 : 0;
         }

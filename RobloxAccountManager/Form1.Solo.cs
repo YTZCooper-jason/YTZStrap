@@ -573,6 +573,7 @@ public partial class Form1
                 InputCoordinator.NotifyClientLaunching(10);
                 bool opened = BootstrapLauncher.OpenWithRobloxLauncher("roblox-player:1+launchmode:app", out string launcherNote);
                 if (opened) RobloxLauncher.NoteLaunch(LaunchMethods.Standard, null);
+                else LaunchMonitor.FailWithoutAttempt(LaunchMethods.Standard, "Roblox's launcher could not be started"); // v3.0
                 lblStatus.Text = opened
                     ? "Started Roblox through Roblox's own launcher (Standard Roblox Launch: " + launcherNote + ")."
                     : "Roblox could not be started: " + launcherNote;
@@ -613,6 +614,7 @@ public partial class Form1
 
             if (BootstrapLauncher.ForwardToRoblox("roblox-player:1+launchmode:app", out string note))
             {
+                LaunchMonitor.Started(RobloxLauncher.Method, null); // v3.0: handed to Roblox's handler
                 lblStatus.Text = "Started Roblox: " + note + ".";
                 return;
             }
@@ -622,6 +624,7 @@ public partial class Form1
         catch (Exception ex)
         {
             lblStatus.Text = "Could not start Roblox.";
+            LaunchMonitor.FailWithoutAttempt(RobloxLauncher.Method, "Could not start Roblox: " + ex.GetType().Name); // v3.0
             MessageBox.Show("Could not start Roblox: " + ex.Message, AppBrand.Name, MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
     }

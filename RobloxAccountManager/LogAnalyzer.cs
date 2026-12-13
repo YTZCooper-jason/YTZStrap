@@ -1361,6 +1361,7 @@ public static class LogAnalyzer
     /// </summary>
     public static bool TryReadServerSession(int pid, DateTime sessionStartUtc, out LogServerSession session)
     {
+        DataAccessLog.Note("roblox-logs"); // v3.0 Data Access Viewer
         session = new LogServerSession();
 
         try

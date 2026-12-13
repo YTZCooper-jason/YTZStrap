@@ -118,31 +118,94 @@ public static class LaunchMethods
 
     public static string Summary(string? method) => Parse(method) switch
     {
-        PlayerBeta => "Starts the stock RobloxPlayerBeta.exe directly: traditional Roblox, best for third-party tools.",
-        Standard => "Uses Roblox's own launcher workflow: official behavior; the client is whatever Roblox starts.",
-        _ => AppBrand.Name + "'s own client copy with your FastFlags, mods and theme; stock Roblox untouched."
+        PlayerBeta => "Maximum third-party compatibility · closest to normal Roblox.",
+        Standard => "Official Roblox launcher experience: Roblox picks the client.",
+        _ => "Full " + AppBrand.Name + " experience: client copy, FastFlags, mods, theme."
     };
 
-    /// <summary>The Launch Compatibility Matrix (honest: nothing is claimed that a method does not do).</summary>
+    // ---- v3.0 RobloxPlayerBeta Launch Mode ----
+
+    /// <summary>v3.0: StrapSettings.PlayerBetaLaunchMode values.</summary>
+    public const string ModeCompatibility = "Compatibility";
+    public const string ModeTuning = "CompatibilityTuning";
+
+    public static readonly IReadOnlyList<string> PlayerBetaModes = new[] { ModeCompatibility, ModeTuning };
+
+    /// <summary>Compatibility Mode is the default; anything unknown reads as it.</summary>
+    public static bool IsTuningMode(string? value) => string.Equals(value?.Trim(), ModeTuning, StringComparison.OrdinalIgnoreCase);
+
+    public static string ModeChoiceName(string mode) => IsTuningMode(mode) ? "Compatibility + Tuning" : "Compatibility Mode (Default)";
+
+    public static string ModeSummary(bool tuning) => tuning
+        ? "Keeps Process Tuner, Solo Game Boost and Eco-Purge. Still no branding or Fullscreen edit; stock Roblox identity."
+        : "No branding, Fullscreen edit, tuning, memory trim, timer or affinity changes: Roblox runs as it started.";
+
+    /// <summary>v3.0 Launch History: how YTZStrap treated a client started by the method.</summary>
+    public static string ModeName(string? method, bool playerBetaTuning) => Parse(method) switch
+    {
+        PlayerBeta => playerBetaTuning ? "Compatibility + Tuning" : "Compatibility Mode",
+        Standard => "Official Roblox launcher",
+        _ => "Full " + AppBrand.Name + " experience"
+    };
+
+    /// <summary>v3.0: exactly what differs from a normal Roblox start, one line per item (Launch Method page, Learn More, history).</summary>
+    public static IReadOnlyList<string> Differences(string? method, bool playerBetaTuning) => Parse(method) switch
+    {
+        PlayerBeta => playerBetaTuning
+            ? new[]
+            {
+                "Client: the stock RobloxPlayerBeta.exe in Roblox's own folder, with stock content",
+                "Window: Roblox's own title and icon (never renamed)",
+                "Roblox settings file: untouched (no Fullscreen edit)",
+                "Tuning: Process Tuner, Solo Game Boost, Eco-Purge and Auto-Mute apply as usual"
+            }
+            : new[]
+            {
+                "Client: the stock RobloxPlayerBeta.exe in Roblox's own folder, with stock content",
+                "Window: Roblox's own title and icon, never moved, minimized or muted",
+                "Roblox settings file: untouched (no Fullscreen edit)",
+                "Process: no priority, affinity, EcoQoS, timer or memory-trim changes"
+            },
+        Standard => new[]
+        {
+            "Client: whatever Roblox's own launcher starts (stock content)",
+            "Window: named " + AppBrand.Name + " like Enhanced (Appearance setting)",
+            "Roblox settings file: Fullscreen set to off before account launches",
+            "Tuning: Process Tuner, Solo Game Boost, Eco-Purge and Auto-Mute apply"
+        },
+        _ => new[]
+        {
+            "Client: " + AppBrand.Name + "'s own copy, with your FastFlags, mods and theme",
+            "Window: named " + AppBrand.Name + " with the YTZ icon (Appearance setting)",
+            "Roblox settings file: Fullscreen set to off before account launches",
+            "Tuning: Process Tuner, Solo Game Boost, Eco-Purge and Auto-Mute apply"
+        }
+    };
+
+    /// <summary>The Launch Compatibility Matrix (honest: nothing is claimed that a method does not do). Row 0 is the experience.</summary>
     public static readonly IReadOnlyList<LaunchFeature> Compatibility = new[]
     {
+        new LaunchFeature("Experience", "Full " + AppBrand.Name + " experience", "Maximum third-party compatibility · closest to normal Roblox",
+            "Official Roblox launcher experience", FeatureSupport.Full, FeatureSupport.Full, FeatureSupport.Full),
         new LaunchFeature("Multi-Alt (account launches)", "Yes", "Yes", "Yes · 2nd+ client direct", FeatureSupport.Full, FeatureSupport.Full, FeatureSupport.Partial),
-        new LaunchFeature("Diagnostics", "Full", "Full", "Full · client found after start", FeatureSupport.Full, FeatureSupport.Full, FeatureSupport.Partial),
-        new LaunchFeature("Analytics (sessions, history)", "Yes", "Yes", "Yes", FeatureSupport.Full, FeatureSupport.Full, FeatureSupport.Full),
-        new LaunchFeature("Performance Tracking", "Yes", "Yes", "Yes", FeatureSupport.Full, FeatureSupport.Full, FeatureSupport.Full),
+        new LaunchFeature("Diagnostics, sessions & history", "Full", "Full", "Full · client found after start", FeatureSupport.Full, FeatureSupport.Full, FeatureSupport.Partial),
         new LaunchFeature("RobloxPlayerBeta Detection", "Yes · " + AppBrand.Name + " folder", "Yes · Roblox's folder", "If Roblox starts it", FeatureSupport.Full, FeatureSupport.Full, FeatureSupport.Partial),
         new LaunchFeature("Browser Links", AppBrand.Name + " bootstrapper", "Stock RobloxPlayerBeta", "Roblox's own handler", FeatureSupport.Full, FeatureSupport.Full, FeatureSupport.Full),
-        new LaunchFeature("Standard Roblox Experience", "No · customized client", "Stock client, direct", "Yes · official flow", FeatureSupport.None, FeatureSupport.Partial, FeatureSupport.Full),
+        new LaunchFeature("Window title & icon", AppBrand.Name + " name & icon", "Roblox's own", AppBrand.Name + " name & icon", FeatureSupport.Partial, FeatureSupport.Full, FeatureSupport.Partial),
+        new LaunchFeature("Roblox settings file", "Fullscreen off · account launches", "Untouched", "Fullscreen off · account launches", FeatureSupport.Partial, FeatureSupport.Full, FeatureSupport.Partial),
+        new LaunchFeature("Process tuning & Solo Boost", "Yes", "Off · or + Tuning mode", "Yes", FeatureSupport.Full, FeatureSupport.Partial, FeatureSupport.Full),
         new LaunchFeature("Third-Party Tool Compatibility", "High · same exe name", "Maximum", "Depends on Roblox", FeatureSupport.Partial, FeatureSupport.Full, FeatureSupport.Partial),
         new LaunchFeature("FastFlags, mods & Roblox theme", "Yes", "No · stock content", "No · stock content", FeatureSupport.Full, FeatureSupport.None, FeatureSupport.None)
     };
 
     /// <summary>The effect of the method in one line.</summary>
-    public static string Impact(string? method) => Parse(method) switch
+    public static string Impact(string? method, bool playerBetaTuning = false) => Parse(method) switch
     {
-        PlayerBeta => "FastFlags, mods and theme are off; launches, tuning, sessions and diagnostics stay on.",
+        PlayerBeta => playerBetaTuning
+            ? "Stock client and window, tuning kept (Compatibility + Tuning)."
+            : "Stock client, window and settings; no tuning (Compatibility Mode).",
         Standard => "FastFlags, mods and theme are off; Roblox's launcher decides which client starts.",
-        _ => "Full compatibility: every " + AppBrand.Name + " feature applies to the client it starts."
+        _ => "Every " + AppBrand.Name + " feature applies to the client it starts."
     };
 
     // =====================================================================
@@ -157,7 +220,8 @@ public static class LaunchMethods
     /// third-party tools and the running clients' identity, each with a repair. File, registry and
     /// process-name reads only: nothing is cloned, started or changed. Never throws.
     /// </summary>
-    public static LaunchValidationReport ValidateDetailed(string? method, IReadOnlyList<ThirdPartyTool>? tools, IReadOnlyList<RobloxProcessInfo>? clients = null)
+    public static LaunchValidationReport ValidateDetailed(string? method, IReadOnlyList<ThirdPartyTool>? tools, IReadOnlyList<RobloxProcessInfo>? clients = null,
+        LaunchMethodMismatch? mismatch = null)
     {
         string m = Parse(method);
         var checks = new List<LaunchCheck>();
@@ -206,6 +270,14 @@ public static class LaunchMethods
             // 5. Third-party tools, 6. the running clients.
             if (tools != null) checks.Add(CheckTools(m, tools));
             if (clients != null) checks.Add(CheckClients(clients));
+
+            // 7. v3.0 launch validation: the newest launch ran the client this method starts.
+            if (mismatch != null)
+            {
+                checks.Add(new LaunchCheck(LaunchMethodMismatch.Title.TrimStart('⚠', ' '), HealthLevel.Warning,
+                    "Expected " + mismatch.Expected + ", actual " + mismatch.Actual,
+                    "Launch again: the saved method now applies from start-up. If it repeats, see Launch History for the executable and folder."));
+            }
 
             bool ready = install.Level != HealthLevel.Critical && targetCheck.Level != HealthLevel.Critical && checks[2].Level != HealthLevel.Critical;
             HealthLevel worst = checks.Any(c => c.Level == HealthLevel.Critical) ? HealthLevel.Critical
@@ -289,17 +361,18 @@ public static class LaunchMethods
 
     private static LaunchCheck CheckBrowserLinks(string method)
     {
-        bool ours = BootstrapLauncher.IsProtocolRegistered();
+        // v3.0 handler ownership validation: another installation or version, or a removed copy.
+        HandlerOwnership owner = BootstrapLauncher.ReadHandlerOwnership();
         string? roblox = BootstrapLauncher.FindRobloxHandlerExe();
-        if (ours)
+        if (owner.Owner == HandlerOwner.ThisCopy)
         {
             return new LaunchCheck("Browser links", HealthLevel.Good, AppBrand.Name + " bootstrapper · follows this method", string.Empty);
         }
 
-        if (BootstrapLauncher.IsOtherStrapCopyRegistered())
+        if (owner.Warn)
         {
-            return new LaunchCheck("Browser links", HealthLevel.Warning, "Another " + AppBrand.Name + " copy's bootstrapper",
-                "Links follow that copy's launch method. Turn the bootstrapper on here (Appearance) to use this copy's.");
+            return new LaunchCheck("Browser links", HealthLevel.Warning, owner.Status + " owns roblox-player:",
+                "Browser launches will not follow this copy's settings. Use Register This Version (Launch Method page).");
         }
 
         if (roblox != null)
@@ -468,6 +541,7 @@ public static class ThirdPartyTools
     /// <summary>The catalog tools whose process runs now.</summary>
     public static IReadOnlyList<ThirdPartyTool> Detect()
     {
+        DataAccessLog.Note("tools"); // v3.0 Data Access Viewer
         try
         {
             var running = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -524,6 +598,47 @@ public static class RobloxProcessIdentity
     {
         "RobloxPlayerLauncher", "RobloxPlayerInstaller", "RobloxCrashHandler", "RobloxStudio", "RobloxStudioBeta", "RobloxStudioLauncherBeta", "RobloxStudioInstaller"
     };
+
+    /// <summary>
+    /// v3.0 Unified Roblox Client Identity: true when a process name is a Roblox game client
+    /// (any identity in GameProcessNames). Every monitor uses this instead of comparing with
+    /// "RobloxPlayerBeta" itself, so a renamed client is never silently missed.
+    /// </summary>
+    public static bool IsGameProcessName(string? processName) =>
+        processName != null && GameProcessNames.Contains(processName, StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// v3.0: every running Roblox game client, by name (all GameProcessNames). The fast path every
+    /// monitor uses (Process Tuner, Solo protection, Client Health, Session Tracking, Window
+    /// Manager, Isolated Client Manager): it reads only the process list, like
+    /// Process.GetProcessesByName did. The caller disposes the processes. Never throws.
+    /// </summary>
+    public static Process[] GetGameProcesses()
+    {
+        DataAccessLog.Note("processes"); // v3.0 Data Access Viewer
+        var all = new List<Process>();
+        foreach (string name in GameProcessNames)
+        {
+            try
+            {
+                all.AddRange(Process.GetProcessesByName(name));
+            }
+            catch
+            {
+                // No process list for this name.
+            }
+        }
+
+        return all.ToArray();
+    }
+
+    /// <summary>v3.0: whether any Roblox game client runs (any identity). Never throws.</summary>
+    public static bool AnyGameClientRunning()
+    {
+        Process[] processes = GetGameProcesses();
+        foreach (Process p in processes) p.Dispose();
+        return processes.Length > 0;
+    }
 
     public static IReadOnlyList<RobloxProcessInfo> Detect(string? savedMethod)
     {

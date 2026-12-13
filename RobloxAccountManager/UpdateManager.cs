@@ -74,12 +74,12 @@ public static class UpdateManager
 
     private static HttpClient CreateClient()
     {
-        var client = new HttpClient(new SocketsHttpHandler
+        var client = new HttpClient(NetworkActivityHandler.Wrap(new SocketsHttpHandler // v3.0: Network Activity
         {
             AutomaticDecompression = DecompressionMethods.All,
             AllowAutoRedirect = true,
             PooledConnectionLifetime = TimeSpan.FromMinutes(5)
-        })
+        }, TrustCatalog.FeatureUpdates))
         {
             Timeout = Timeout.InfiniteTimeSpan // Per request (CancellationToken) instead.
         };

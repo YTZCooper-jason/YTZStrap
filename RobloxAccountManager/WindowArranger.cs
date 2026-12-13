@@ -88,7 +88,7 @@ public static class WindowArranger
 
         try
         {
-            processes = Process.GetProcessesByName(RobloxProcessName);
+            processes = RobloxProcessIdentity.GetGameProcesses();
             foreach (Process p in processes)
             {
                 try { pids.Add(p.Id); } catch { }
@@ -124,6 +124,9 @@ public static class WindowArranger
         {
             windows = windows.Where(w => !ProcessTuner.IsProtectedMain(w.Pid)).ToList();
         }
+
+        // v3.0: a RobloxPlayerBeta Compatibility Mode client keeps the window Roblox gave it.
+        windows = windows.Where(w => !ProcessTuner.IsUntouchedClient(w.Pid)).ToList();
 
         if (windows.Count == 0 || area.Width <= 0 || area.Height <= 0) return new ArrangeResult(0, windows.Count, 0);
 

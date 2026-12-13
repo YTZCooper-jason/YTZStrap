@@ -365,6 +365,7 @@ public partial class Form1
 
         // v1.9: Solo Strap launches (and Solo browser links) are protected Main clients.
         pids.UnionWith(ProcessTuner.GetProtectedMainPids());
+        pids.UnionWith(ProcessTuner.GetUntouchedPids()); // v3.0: RobloxPlayerBeta Compatibility Mode (never muted or treated as an alt)
         return pids;
     }
 

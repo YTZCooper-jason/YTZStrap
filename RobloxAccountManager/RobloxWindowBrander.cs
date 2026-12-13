@@ -295,10 +295,13 @@ public sealed class RobloxWindowBrander : IDisposable
     private static Dictionary<int, DateTime> RobloxPidsWithStart()
     {
         var pids = new Dictionary<int, DateTime>();
-        foreach (Process process in Process.GetProcessesByName("RobloxPlayerBeta"))
+        foreach (Process process in RobloxProcessIdentity.GetGameProcesses())
         {
             using (process)
             {
+                // v3.0: a RobloxPlayerBeta Launch client (either mode) keeps Roblox's own title and icon.
+                if (ProcessTuner.IsStockClient(process.Id)) continue;
+
                 DateTime start;
                 try
                 {

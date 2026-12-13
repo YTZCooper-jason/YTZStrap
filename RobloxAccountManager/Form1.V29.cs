@@ -32,7 +32,9 @@ public partial class Form1
         LaunchRecommendation Recommendation,
         IReadOnlyList<RobloxProcessInfo> Clients,
         IReadOnlyList<ThirdPartyTool> Tools,
-        bool ProcessesRead);
+        bool ProcessesRead,
+        LaunchMethodMismatch? Mismatch,   // v3.0 launch validation
+        HandlerOwnership Handler);        // v3.0 handler ownership validation
 
     private bool YtzInsightsOpen => tabYtzInsights != null && tabMain.SelectedTab == tabYtzInsights;
 
@@ -56,7 +58,7 @@ public partial class Form1
         tabYtzInsights.Controls.Add(ytzInsightsView);
 
         tabYtzTransparency = NewStrapPage("tabYtzTransparency", "Transparency");
-        ytzTransparencyView = new PrivacySecurityControl(PrivacySecurityControl.TransparencyCards) { Name = "ytzTransparency", Bounds = bounds };
+        ytzTransparencyView = new PrivacySecurityControl(TrustCatalog.TransparencyCards()) { Name = "ytzTransparency", Bounds = bounds }; // v3.0: generated from the catalogs
         tabYtzTransparency.Controls.Add(ytzTransparencyView);
 
         tabMain.SelectedIndexChanged += async (_, _) =>
@@ -117,10 +119,13 @@ public partial class Form1
         IReadOnlyList<RobloxProcessInfo> clients = read ? RobloxProcessIdentity.Detect(method) : Array.Empty<RobloxProcessInfo>();
         if (read) VerifyYtzStandardLaunch(clients);
 
-        LaunchValidationReport report = LaunchMethods.ValidateDetailed(method, tools, read ? clients : null);
+        // v3.0: the newest launch since the method was chosen must have run the client it starts.
+        LaunchMethodMismatch? mismatch = LaunchMethodMismatch.Find(method, LaunchHistoryStore.Load(), _strapSettings.LaunchMethodChangedUtc);
+        HandlerOwnership handler = BootstrapLauncher.ReadHandlerOwnership();
+        LaunchValidationReport report = LaunchMethods.ValidateDetailed(method, tools, read ? clients : null, mismatch);
         bool enhancedReady = LaunchMethods.IsEnhanced(method) ? report.Summary.Ready : LaunchMethods.Validate(LaunchMethods.Enhanced).Ready;
         LaunchRecommendation recommendation = LaunchMethods.Recommend(method, tools, clients, _strapSettings.StandardLaunchVerifiedUtc, enhancedReady, DateTime.UtcNow);
-        return new YtzLaunchState(report, recommendation, clients, tools, read);
+        return new YtzLaunchState(report, recommendation, clients, tools, read, mismatch, handler);
     }
 
     private void ShowYtzLaunchCompatibility(YtzLaunchState state)

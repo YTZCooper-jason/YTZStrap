@@ -56,6 +56,27 @@
 - **Solo Strap by default (v2.0):** fresh installs start in Solo Strap; a saved mode is always kept.
 - **Multi-account tools:** staggered group launch, Quick-Join, window grids, Auto-Rejoin, Anti-AFK, a process tuner, server tracking, Discord Rich Presence and webhook alerts.
 - **Install and updates:** a single-file exe, a step-by-step first-run installer, a clean uninstaller, and an opt-in updater: a gold banner tells you about a new release, and nothing downloads until you choose to.
+- **Trust Through Transparency (v3.0):** a new **Security & Transparency** section with Privacy Mode, a Security Audit and Transparency Score, a Network Activity Viewer, a Data Access Viewer and a System Change Ledger. **Appearance > Launches** adds Launch History, success statistics and a Live Launch Monitor. See [Privacy, security & transparency](#privacy-security--transparency).
+- **Launch methods (v2.8–v3.0):** **Enhanced** (default) gives the full YTZStrap experience. **RobloxPlayerBeta Launch** gives maximum third-party compatibility and is the closest to normal Roblox: in its default **Compatibility Mode**, the stock client runs exactly as Roblox started it, with no window renaming, no Fullscreen edit to Roblox's settings file and no tuning, memory trim, timer or affinity changes. **Compatibility + Tuning** keeps the performance systems but still leaves the window and Roblox's settings alone. **Standard Launch** gives the official Roblox launcher experience. Appearance > Launch Method shows a matrix of exactly what differs between them.
+
+## Privacy, security & transparency
+
+YTZStrap is built so you never have to take its word for anything. Every claim below can be checked in the app, under **Security & Transparency**.
+
+**Never collected:** Discord tokens, browser passwords, browser autofill, Microsoft account credentials, personal files, documents or email contents. **No telemetry, no analytics uploads, no hidden reporting.**
+
+| What | How it is handled |
+|---|---|
+| Roblox cookies (`.ROBLOSECURITY`) | Only for accounts you add. Encrypted with Windows DPAPI for your Windows account, plus an optional AES-256-GCM password lock (PBKDF2, 600,000 rounds). Sent only to roblox.com, to get a one-time login ticket for each launch you start. |
+| Hosts contacted | Roblox (launch, accounts, servers, thumbnails); GitHub (update check, and the download only after **Update Now**); and, only when you turn them on, ipinfo.io (server region), Discord (webhooks) and public DNS resolvers (DNS Benchmark). Every request is listed in **Network Activity**, which records host, feature, method, status, duration and size, and never cookies, headers, tokens or bodies. |
+| Files kept | All next to the exe and in `StrapData`, listed with size, purpose and protection in **Data Access**. Histories hold aliases and places, never cookies or tickets. |
+| Data read | Roblox's install folder and logs, process names, the registry entries it manages, GPU information and Windows performance counters, each listed with why and when in **Data Access**. Never Roblox's memory. |
+| Changes made | Windows settings, Roblox's GPU preference, the `roblox-player:` handler, the client copy and the install. Each one is listed in the **System Change Ledger** with **Restore This Change**, and the original is saved first. **Preview Uninstall** shows exactly what Uninstall puts back. |
+| Reports | Diagnostic packages and the **Transparency Report** (`Transparency_Report.md` / `.html`) are made only when you ask and saved where you choose. They are scrubbed of user and machine names, paths, IP addresses, cookies and tokens, and account and place names are masked. |
+
+- **Privacy Mode** is one switch. It turns off Discord Rich Presence, webhooks, ipinfo.io lookups, the automatic update check and the public DNS tests, and hides aliases, usernames, place names, JobIds and server IPs on screen. While it is on, any request to a host other than Roblox is blocked and listed. Turning it off restores every setting exactly.
+- **Security Audit** checks cookie encryption, password lock strength, backup and restore integrity, folder permissions, release integrity (SHA-256 against the published release), the link handler and documented-host compliance. Each check is Pass, Warning or Failure, with a recommendation. The audit fails if the app ever contacts an undocumented host or keeps an undocumented file. The **Transparency Score** (0-100) summarizes what you can see and verify.
+- The **Transparency** and **Privacy** pages are generated from the same host and file lists the code uses, so the documentation cannot drift from what the app does.
 
 ## Download and install
 

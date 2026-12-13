@@ -260,6 +260,8 @@ public partial class Form1
         UpdateCheckResult result;
         try
         {
+            // v3.0 Privacy Mode refuses the automatic check; a check you start yourself goes through.
+            using IDisposable? allowed = manual ? PrivacyMode.AllowManualUpdateCheck() : null;
             result = await UpdateManager.CheckAsync(_strapSettings.UpdateRepository);
         }
         finally

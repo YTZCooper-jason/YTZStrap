@@ -1,4 +1,4 @@
-// YTZStrap - Built by YTZ / Cooper_jason. Licensed under GPL-3.0 (see LICENSE).
+﻿// YTZStrap - Built by YTZ / Cooper_jason. Licensed under GPL-3.0 (see LICENSE).
 using System.Drawing.Drawing2D;
 using System.Globalization;
 using System.Text.Json.Nodes;
@@ -780,6 +780,7 @@ public partial class Form1
                 if (IsDisposed || !Visible) return;
                 using var welcome = new WhatsNewDialog(current, welcome: true);
                 welcome.ShowDialog(this);
+                ShowYtzTransparencyWizardOnce(); // v3.0
             };
             welcomeTimer.Start();
             return;
@@ -800,6 +801,8 @@ public partial class Form1
                 _strapSettings.LastSeenVersion = current;
                 SaveStrapSettings();
             }
+
+            ShowYtzTransparencyWizardOnce(); // v3.0
         };
         timer.Start();
     }

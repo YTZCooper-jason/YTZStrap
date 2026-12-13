@@ -238,7 +238,7 @@ public partial class Form1
                 () => action == YtzThemeAction.Apply ? theme.ApplyNow() : theme.RestoreVanilla(), r => r.Locked); // v1.6: retry on lock
 
             // v1.1: a running game keeps the pictures it loaded at start, so say so plainly.
-            bool running = System.Diagnostics.Process.GetProcessesByName("RobloxPlayerBeta").Length > 0;
+            bool running = RobloxProcessIdentity.GetGameProcesses().Length > 0;
             string lead = !result.Success ? string.Empty
                 : running ? "Done. Roblox is running: close it and start it again to see the change.  "
                 : action == YtzThemeAction.Apply ? "Done: Roblox shows your color the next time it starts.  " : "Done.  ";
@@ -480,7 +480,7 @@ public partial class Form1
         {
             try
             {
-                if (System.Diagnostics.Process.GetProcessesByName("RobloxPlayerBeta").Length > 0) return null;
+                if (RobloxProcessIdentity.GetGameProcesses().Length > 0) return null;
                 ClientThemeStatus status = theme.GetStatus();
                 if (status.VersionHash == null || status.Applied && status.MatchesCurrentDesign && status.InPlace) return null;
                 return (ClientThemeResult?)theme.EnsureForLaunch("startup warm-up");

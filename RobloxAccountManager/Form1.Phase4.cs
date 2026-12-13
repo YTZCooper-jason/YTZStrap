@@ -514,11 +514,13 @@ public partial class Form1
         if (string.IsNullOrEmpty(_strapSettingsPath)) return;
 
         _strapSettings = StrapSettings.Load(_strapSettingsPath);
+        ApplyYtzLoadedRuntimeSettings(); // v3.0: an imported launch method / Privacy Mode applies at once
         _strapEngine?.ReloadProfiles();
         _strapJsonDirty = false;
 
         ApplyStrapSettingsToEngines();
         LoadStrapSettingsIntoUi();
+        RefreshYtzBuildTimeSettingsUi(); // v3.0
 
         // Phase 8: macro loop settings, webhook events and privacy may have changed.
         LoadYtzMacroSettings();

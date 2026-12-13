@@ -106,6 +106,7 @@ public sealed class LivePingMonitor : IDisposable
     /// <summary>TCP handshake RTT (the UDMUX port, then 443), then one ICMP echo.</summary>
     public static async Task<PingReading> MeasureOnceAsync(string ip, int port)
     {
+        DataAccessLog.Note("ping"); // v3.0 Data Access Viewer
         foreach (int p in new[] { port, 443 }.Where(p => p > 0 && p < 65536).Distinct())
         {
             int? ms = await TcpHandshakeAsync(ip, p).ConfigureAwait(false);
@@ -186,7 +187,8 @@ public static class LatencyOptimizer
         var targets = new List<(string Name, string Address)>();
         string? current = CurrentDnsServer();
         if (current != null && PublicResolvers.All(r => r.Address != current)) targets.Add(("Your current DNS", current));
-        targets.AddRange(PublicResolvers);
+        // v3.0 Privacy Mode: only the resolver Windows already uses is asked (no public resolver is contacted).
+        if (!PrivacyMode.Active) targets.AddRange(PublicResolvers);
 
         var results = new List<DnsBenchmarkResult>();
         foreach ((string name, string address) in targets)
@@ -207,7 +209,13 @@ public static class LatencyOptimizer
             for (int round = 0; round < 2; round++) // the 2nd round is the resolver's cached speed
             {
                 sent++;
+                var started = DateTime.UtcNow;
                 int? ms = await QueryAsync(address, host, ct).ConfigureAwait(false);
+                NetworkActivityLog.Add(new NetworkActivityRecord // v3.0 Network Activity (a standard DNS query; no data of yours)
+                {
+                    TimeUtc = started, Host = name.EndsWith("DNS", StringComparison.Ordinal) ? name : name + " DNS", Feature = TrustCatalog.FeatureDns, Method = "DNS",
+                    Outcome = ms.HasValue ? NetworkActivityLog.OutcomeOk : NetworkActivityLog.OutcomeFailed, DurationMs = ms ?? 1500, Bytes = -1
+                });
                 if (ms.HasValue) times.Add(ms.Value);
             }
         }

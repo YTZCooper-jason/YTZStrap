@@ -298,7 +298,7 @@ public partial class Form1
 
     private static bool IsYtzRobloxRunning()
     {
-        System.Diagnostics.Process[] running = System.Diagnostics.Process.GetProcessesByName("RobloxPlayerBeta");
+        System.Diagnostics.Process[] running = RobloxProcessIdentity.GetGameProcesses();
         foreach (System.Diagnostics.Process p in running) p.Dispose();
         return running.Length > 0;
     }

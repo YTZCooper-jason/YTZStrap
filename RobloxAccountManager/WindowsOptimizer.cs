@@ -466,6 +466,7 @@ public static class WindowsOptimizer
     /// <summary>v2.7: the live state of these settings (registry reads; powercfg only when PowerPlan is asked for).</summary>
     public static List<WinTweakStatus> ReadStatus(string dataFolder, IEnumerable<WinTweak> tweaks)
     {
+        DataAccessLog.Note("reg-windows"); // v3.0 Data Access Viewer
         var wanted = new HashSet<WinTweak>(tweaks);
         List<RegTarget> targets = BuildTargets(wanted);
         var result = new List<WinTweakStatus>();
@@ -1673,6 +1674,7 @@ public static class WindowsOptimizer
     /// <summary>The preference Windows has for one exe (NotSet = "Let Windows decide" or no entry).</summary>
     public static GraphicsPreference ReadAppPreference(string exePath)
     {
+        DataAccessLog.Note("reg-graphics"); // v3.0 Data Access Viewer
         try
         {
             using RegistryKey? key = Registry.CurrentUser.OpenSubKey(UserGpuPreferencesKey);

@@ -53,16 +53,30 @@ public static class InstallManager
 
     public static string CurrentFolder => Path.GetDirectoryName(CurrentExePath) ?? AppContext.BaseDirectory;
 
-    private static string DesktopShortcutPath =>
+    internal static string DesktopShortcutPath =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), ShortcutFileName);
 
-    private static string StartMenuShortcutPath =>
+    internal static string StartMenuShortcutPath =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), ShortcutFileName);
 
     /// <summary>True when this process is %LocalAppData%\YTZStrap\YTZStrap.exe.</summary>
     public static bool IsRunningInstalled => SamePath(CurrentExePath, InstalledExePath);
 
     public static bool IsInstalledCopyPresent => File.Exists(InstalledExePath);
+
+    /// <summary>v3.0 Change Ledger: whether the Apps & features entry exists. Never throws.</summary>
+    internal static bool HasAppsEntry()
+    {
+        try
+        {
+            using RegistryKey? key = Registry.CurrentUser.OpenSubKey(UninstallKeyPath);
+            return key != null;
+        }
+        catch
+        {
+            return false;
+        }
+    }
 
     public static bool IsPortableMarked => File.Exists(Path.Combine(CurrentFolder, PortableMarkerFileName));
 
@@ -605,7 +619,7 @@ public static class InstallManager
         }
 
         // 2. Roblox clients lock the content files that have to be restored.
-        Process[] roblox = Process.GetProcessesByName("RobloxPlayerBeta");
+        Process[] roblox = RobloxProcessIdentity.GetGameProcesses();
         if (roblox.Length > 0)
         {
             // v1.7: one clear choice, so locked files never block a clean uninstall.
@@ -633,7 +647,7 @@ public static class InstallManager
                 DateTime until = DateTime.UtcNow.AddSeconds(2);
                 while (DateTime.UtcNow < until)
                 {
-                    Process[] left = Process.GetProcessesByName("RobloxPlayerBeta");
+                    Process[] left = RobloxProcessIdentity.GetGameProcesses();
                     bool gone = left.Length == 0;
                     foreach (Process p in left) p.Dispose();
                     if (gone) break;

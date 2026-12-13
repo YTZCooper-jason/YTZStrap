@@ -167,6 +167,21 @@ public sealed class StrapSettings
     // v2.9 Compatibility Fallback: when a Standard Roblox Launch was last seen running as RobloxPlayerBeta.exe.
     public DateTime? StandardLaunchVerifiedUtc { get; set; }
 
+    // v3.0 launch validation: when the launch method was last chosen (UTC). Only launches since then
+    // count for the Launch Method Mismatch check. MinValue: never changed in v3.0 (every launch counts).
+    public DateTime LaunchMethodChangedUtc { get; set; } = DateTime.MinValue;
+
+    // v3.0 RobloxPlayerBeta Launch Mode: "Compatibility" (default: the client runs exactly as Roblox
+    // started it) or "CompatibilityTuning" (tuning kept). Unknown values read as Compatibility.
+    public string PlayerBetaLaunchMode { get; set; } = RobloxAccountManager.LaunchMethods.ModeCompatibility;
+
+    // v3.0 Privacy Mode: one switch; the settings it turned off, restored exactly when it is turned off.
+    public bool PrivacyModeOn { get; set; }
+    public PrivacyModeRestorePoint? PrivacyModeRestore { get; set; }
+
+    // v3.0: the first-run Transparency Wizard was shown (or skipped).
+    public bool TransparencyWizardShown { get; set; }
+
     private static readonly JsonSerializerOptions Options = new() { WriteIndented = true };
 
     /// <summary>
@@ -303,11 +318,11 @@ public partial class Form1
 {
     // ---------- Layout constants (96 DPI) ----------
 
-    private const int StrapSidebarWidth = 212; // v2.1: fits "Windows Optimization"
+    private const int StrapSidebarWidth = 216; // v3.0: fits "Security & Transparency"
     private const int StrapHeaderHeight = 56;
     private const int StrapFooterHeight = 114;
     private const int StrapNavTop = 134; // Phase 7: below the Solo / Multi-Alt switcher and the profile pill.
-    private const int StrapNavHeight = 40;
+    private const int StrapNavHeight = 36; // v3.0: twelve sections in the height of eleven
 
     // ---------- Engines ----------
 
@@ -878,6 +893,7 @@ public partial class Form1
         appearance.Pages.Add(("Appearance", tabStrapAppearance));
         appearance.Pages.Add(("Launch Method", tabYtzLaunchMethod)); // v2.8
         appearance.Pages.Add(("Compatibility", tabYtzLaunchCompat)); // v2.9 Launch Compatibility
+        appearance.Pages.Add(("Launches", tabYtzLaunches)); // v3.0 Launch History & Statistics
 
         // Phase 2 sections are appended, so the indices used above (for example
         // NavigateStrapPage(3, 1)) and a saved LastSection keep their meaning.
@@ -893,8 +909,6 @@ public partial class Form1
         about.Pages.Add(("About", tabStrapAbout));
         about.Pages.Add(("Updates & Install", tabStrapUpdates)); // v1.3
         about.Pages.Add(("License", tabStrapLicense));           // v1.3
-        about.Pages.Add(("Privacy & Security", tabYtzPrivacy));  // v2.8
-        about.Pages.Add(("Transparency", tabYtzTransparency)); // v2.9 Data & Launch Transparency
 
         _strapSections.Add(accounts);
         _strapSections.Add(engine);
@@ -977,6 +991,10 @@ public partial class Form1
         health.Pages.Add(("Maintenance", tabYtzMaintenance)); // v2.5: Maintenance Suite
         health.Pages.Add(("History", tabYtzHistory)); // v2.6: Day / Week / Month trends
         _strapSections.Add(health);
+
+        // v3.0 (appended: index 13): Security & Transparency, in both modes, last in the stack (above About).
+        // Privacy & Security and Transparency move here from About.
+        _strapSections.Add(BuildYtzTrustSection());
     }
 
     // Smallest default client area (96 DPI); grows when a page needs more.
@@ -1761,11 +1779,60 @@ public partial class Form1
     // Engines start
     // =====================================================================
 
+    /// <summary>
+    /// v3.0 settings initialization fix. The pages are built (BuildStrapShell) before
+    /// StartStrapEngines loads strap_settings.json, so anything a page builder took from
+    /// _strapSettings was the built-in default. Runtime state that launches and requests depend on
+    /// is applied here, immediately after every StrapSettings.Load (start-up and Config Backup
+    /// import). Nothing here needs the UI.
+    /// </summary>
+    private void ApplyYtzLoadedRuntimeSettings()
+    {
+        RobloxLauncher.Method = _strapSettings.LaunchMethod;
+        RobloxLauncher.PlayerBetaTuning = LaunchMethods.IsTuningMode(_strapSettings.PlayerBetaLaunchMode);
+        PrivacyMode.Active = _strapSettings.PrivacyModeOn;
+    }
+
+    /// <summary>
+    /// v3.0 settings initialization fix: the controls a page builder filled from the defaults
+    /// (and that nothing refreshes later) show the loaded values. Silent: no handler saves.
+    /// </summary>
+    private void RefreshYtzBuildTimeSettingsUi()
+    {
+        bool wasLoading = _strapLoadingUi;
+        _strapLoadingUi = true;
+        try
+        {
+            if (cmbYtzHudCorner != null) cmbYtzHudCorner.SelectedItem = HudOverlayForm.Corners.Contains(_strapSettings.HudCorner) ? _strapSettings.HudCorner : "Top Right";
+            if (cmbYtzHudOpacity != null) cmbYtzHudOpacity.SelectedItem = HudOverlayForm.OpacityChoices.OrderBy(p => Math.Abs(p - _strapSettings.HudOpacity)).First() + "%";
+            if (cmbYtzHudScale != null) cmbYtzHudScale.SelectedItem = HudOverlayForm.Scales.Contains(_strapSettings.HudScale) ? _strapSettings.HudScale : "Standard";
+            if (cmbYtzSnipeRegion != null) cmbYtzSnipeRegion.SelectedItem = ServerHopper.FindRegion(_strapSettings.SnipeRegion)?.Name ?? ServerHopper.Regions[0].Name;
+            if (chkYtzSoloBoost != null) chkYtzSoloBoost.Checked = _strapSettings.SoloGameBoost;
+            if (chkYtzBoostPage != null) chkYtzBoostPage.Checked = _strapSettings.SoloGameBoost;
+            ytzRepairView?.SetAutoHeal(_strapSettings.AutoHealSafeIssues);
+            ytzMaintenanceView?.SetSettings(YtzMaintSchedule, YtzMaintTasks);
+            ytzGpuProfilesView?.ShowVerification(_strapSettings.LastGamingVerification);
+            ShowYtzGamingProfile(); // the saved Gaming Profile and custom tweaks (BuildYtzV27Pages showed Balanced)
+            ytzGraphicsView?.ShowVerification(YtzVerificationHistory.FirstOrDefault(r => r.Kind == GamingVerificationRecord.KindGpu)); // BuildYtzV28Pages: empty history
+            ytzPrivacyView?.ShowMode(_strapSettings.PrivacyModeOn, _strapSettings.PrivacyModeRestore);
+            if (ytzLaunchView != null) ShowYtzLaunchMethod();
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine("Settings UI refresh: " + ex.Message);
+        }
+        finally
+        {
+            _strapLoadingUi = wasLoading;
+        }
+    }
+
     private void StartStrapEngines()
     {
         string dataFolder = Path.Combine(AppContext.BaseDirectory, FlagWatchdogEngine.StrapDataFolderName);
         _strapSettingsPath = Path.Combine(dataFolder, StrapSettings.FileName);
         _strapSettings = StrapSettings.Load(_strapSettingsPath);
+        ApplyYtzLoadedRuntimeSettings(); // v3.0 fix: the saved launch method and Privacy Mode apply from the first launch
         if (_strapSettings.RecoveryNote is string note)
         {
             // v2.6: say so instead of silently starting over (shown once the window is up).
@@ -1783,6 +1850,7 @@ public partial class Form1
 
         ApplyStrapSettingsToEngines();
         LoadStrapSettingsIntoUi();
+        RefreshYtzBuildTimeSettingsUi(); // v3.0 fix: controls the page builders filled before the load
         StartYtzPhase6(dataFolder); // Phase 6: session log + Auto-Mute Background Alts.
         StartYtzPhase8();           // Phase 8: Anti-AFK loop + F8, webhook card, tray actions, privacy.
         RefreshStrapFlagPackList(); // Phase 4: creates the built-in packs when missing.
@@ -2765,6 +2833,7 @@ public partial class Form1
         ReapplyYtzGamingChrome();      // v2.7: Gaming Performance, GPU & Profiles
         ReapplyYtzV28Chrome();         // v2.8: Intelligence, Graphics, Launch Method, Privacy & Security
         ReapplyYtzV29Chrome();         // v2.9: Compatibility, Insights, Transparency
+        ReapplyYtzV30Chrome();         // v3.0: Launches, Audit, Network, Data, Changes
 
         pnlStrapSidebar.Invalidate(true);
         pnlStrapHeader.Invalidate(true);

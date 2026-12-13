@@ -269,7 +269,7 @@ internal static class Program
 
         try
         {
-            processes = Process.GetProcessesByName(RobloxProcessName);
+            processes = RobloxProcessIdentity.GetGameProcesses();
         }
         catch (InvalidOperationException)
         {

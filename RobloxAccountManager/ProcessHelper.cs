@@ -1000,7 +1000,7 @@ public sealed class ProcessHelper : IDisposable
 
         try
         {
-            processes = Process.GetProcessesByName(RobloxProcessName);
+            processes = RobloxProcessIdentity.GetGameProcesses();
             foreach (var p in processes)
             {
                 int id = SafeId(p);
@@ -1036,6 +1036,10 @@ public sealed class ProcessHelper : IDisposable
 
         // v1.9: Solo Strap launches (and Solo browser links) are protected Main clients too.
         pids.UnionWith(ProcessTuner.GetProtectedMainPids());
+
+        // v3.0: RobloxPlayerBeta Compatibility Mode clients are left alone like Main clients (no Eco,
+        // cap, trim, foreground boost or window shrink).
+        pids.UnionWith(ProcessTuner.GetUntouchedPids());
         return pids;
     }
 
@@ -1093,7 +1097,7 @@ public sealed class ProcessHelper : IDisposable
 
         try
         {
-            processes = Process.GetProcessesByName(RobloxProcessName);
+            processes = RobloxProcessIdentity.GetGameProcesses();
 
             foreach (var process in processes.OrderBy(p => SafeId(p)))
             {
@@ -1599,14 +1603,14 @@ public sealed class ProcessHelper : IDisposable
 
                     // The id could have been reused by another program.
                     if (process.HasExited ||
-                        !string.Equals(process.ProcessName, RobloxProcessName, StringComparison.OrdinalIgnoreCase))
+                        !RobloxProcessIdentity.IsGameProcessName(process.ProcessName))
                     {
                         return;
                     }
 
                     // v2.8: never minimize a window waiting on a human verification challenge.
                     // v1.9: nor a protected Main client (Solo Strap launch).
-                    if (IsPidAwaitingHumanVerification(pid) || ProcessTuner.IsProtectedMain(pid))
+                    if (IsPidAwaitingHumanVerification(pid) || ProcessTuner.IsProtectedMain(pid) || ProcessTuner.IsUntouchedClient(pid)) // v3.0
                     {
                         return;
                     }
@@ -1655,7 +1659,7 @@ public sealed class ProcessHelper : IDisposable
         Process[] all;
         try
         {
-            all = Process.GetProcessesByName(RobloxProcessName);
+            all = RobloxProcessIdentity.GetGameProcesses();
         }
         catch
         {
@@ -3205,7 +3209,7 @@ public sealed class ProcessHelper : IDisposable
 
         try
         {
-            processes = Process.GetProcessesByName(RobloxProcessName);
+            processes = RobloxProcessIdentity.GetGameProcesses();
 
             foreach (var process in processes)
             {
@@ -3331,7 +3335,7 @@ public sealed class ProcessHelper : IDisposable
 
         try
         {
-            processes = Process.GetProcessesByName(RobloxProcessName);
+            processes = RobloxProcessIdentity.GetGameProcesses();
 
             foreach (var process in processes)
             {
@@ -3482,7 +3486,7 @@ public sealed class ProcessHelper : IDisposable
 
         try
         {
-            processes = Process.GetProcessesByName(RobloxProcessName);
+            processes = RobloxProcessIdentity.GetGameProcesses();
 
             foreach (var process in processes)
             {
@@ -3630,7 +3634,7 @@ public sealed class ProcessHelper : IDisposable
 
         try
         {
-            processes = Process.GetProcessesByName(RobloxProcessName);
+            processes = RobloxProcessIdentity.GetGameProcesses();
 
             foreach (var process in processes)
             {
@@ -3785,7 +3789,7 @@ public sealed class ProcessHelper : IDisposable
             process = Process.GetProcessById(pid);
 
             if (process.HasExited ||
-                !string.Equals(process.ProcessName, RobloxProcessName, StringComparison.OrdinalIgnoreCase))
+                !RobloxProcessIdentity.IsGameProcessName(process.ProcessName))
             {
                 return;
             }
@@ -3865,7 +3869,7 @@ public sealed class ProcessHelper : IDisposable
 
             using Process process = Process.GetProcessById((int)pid);
 
-            return string.Equals(process.ProcessName, RobloxProcessName, StringComparison.OrdinalIgnoreCase)
+            return RobloxProcessIdentity.IsGameProcessName(process.ProcessName)
                 ? (int)pid
                 : 0;
         }
@@ -3916,7 +3920,7 @@ public sealed class ProcessHelper : IDisposable
 
         try
         {
-            processes = Process.GetProcessesByName(RobloxProcessName);
+            processes = RobloxProcessIdentity.GetGameProcesses();
             result.Found = processes.Length;
 
             foreach (var process in processes)
@@ -3980,6 +3984,13 @@ public sealed class ProcessHelper : IDisposable
 
         HashSet<int> mainPids = GetMainPids();
 
+        // v3.0: Compatibility Mode only stops automatic changes; Close All Alts (a user action) still
+        // closes a RobloxPlayerBeta client that is not a Main.
+        HashSet<int> untouched = ProcessTuner.GetUntouchedPids();
+        untouched.ExceptWith(ProcessTuner.GetProtectedMainPids());
+        untouched.ExceptWith(_tracked.Values.Where(t => t.IsMain).Select(t => t.Pid));
+        mainPids.ExceptWith(untouched);
+
         foreach (var client in _tracked.Values.Where(t => !t.IsMain))
         {
             client.ClosedByUser = true;
@@ -3992,7 +4003,7 @@ public sealed class ProcessHelper : IDisposable
 
         try
         {
-            processes = Process.GetProcessesByName(RobloxProcessName);
+            processes = RobloxProcessIdentity.GetGameProcesses();
 
             foreach (var process in processes)
             {
@@ -4057,7 +4068,7 @@ public sealed class ProcessHelper : IDisposable
 
         try
         {
-            processes = Process.GetProcessesByName(RobloxProcessName);
+            processes = RobloxProcessIdentity.GetGameProcesses();
             result.Found = processes.Length;
 
             foreach (var process in processes)

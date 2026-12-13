@@ -37,7 +37,7 @@ public static class ServerBrowser
 
     private static HttpClient CreateClient()
     {
-        var client = new HttpClient { Timeout = TimeSpan.FromSeconds(20) };
+        var client = new HttpClient(NetworkActivityHandler.Wrap(new HttpClientHandler(), TrustCatalog.FeatureServers)) { Timeout = TimeSpan.FromSeconds(20) }; // v3.0: Network Activity
         client.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", BrowserUserAgent);
         client.DefaultRequestHeaders.TryAddWithoutValidation("Accept", "application/json");
         client.DefaultRequestHeaders.TryAddWithoutValidation("Origin", "https://www.roblox.com");

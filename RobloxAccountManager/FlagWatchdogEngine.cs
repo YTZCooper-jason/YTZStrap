@@ -1303,7 +1303,7 @@ public sealed class FlagWatchdogEngine : IDisposable
 
         try
         {
-            processes = Process.GetProcessesByName(RobloxProcessName);
+            processes = RobloxProcessIdentity.GetGameProcesses();
 
             foreach (Process process in processes)
             {
