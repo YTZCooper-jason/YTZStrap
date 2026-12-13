@@ -174,6 +174,18 @@ public static class SystemMonitor
                         .GroupBy(i => AdapterOf(i.Name))
                         .Select(g => g.Sum(x => x.Value))
                         .DefaultIfEmpty(0).Max(), 0, 100));
+
+                    // v2.9: the same instances say which adapter each process renders on (Graphics
+                    // assignment validation): per pid, the adapter with the most 3D work.
+                    var byPid = new Dictionary<int, (string Luid, double Percent)>();
+                    foreach (IGrouping<(int Pid, string Luid), (string Name, double Value)> g in gpuItems.GroupBy(i => (PidOf(i.Name), AdapterOf(i.Name))))
+                    {
+                        if (g.Key.Pid <= 0) continue;
+                        double sum = g.Sum(x => x.Value);
+                        if (!byPid.TryGetValue(g.Key.Pid, out var best) || sum > best.Percent) byPid[g.Key.Pid] = (g.Key.Luid, sum);
+                    }
+
+                    _renderingAdapters = byPid;
                 }
                 else if (_gpuCounter != IntPtr.Zero)
                 {
@@ -192,6 +204,28 @@ public static class SystemMonitor
                 return (null, null);
             }
         }
+    }
+
+    private static IReadOnlyDictionary<int, (string Luid, double Percent)> _renderingAdapters = new Dictionary<int, (string, double)>();
+
+    /// <summary>
+    /// v2.9: from the last GPU counter collection (SamplePerformanceCounters), the adapter LUID each
+    /// process rendered on and its 3D load. Empty until the counters have run. Read-only.
+    /// </summary>
+    public static IReadOnlyDictionary<int, (string Luid, double Percent)> RenderingAdapters
+    {
+        get
+        {
+            lock (PdhGate) return _renderingAdapters;
+        }
+    }
+
+    private static int PidOf(string instance)
+    {
+        // "pid_1234_luid_...": the number after "pid_".
+        if (!instance.StartsWith("pid_", StringComparison.OrdinalIgnoreCase)) return 0;
+        int end = instance.IndexOf('_', 4);
+        return end > 4 && int.TryParse(instance.AsSpan(4, end - 4), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out int pid) ? pid : 0;
     }
 
     private static string AdapterOf(string instance)

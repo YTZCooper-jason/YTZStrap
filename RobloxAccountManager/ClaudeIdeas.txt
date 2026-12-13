@@ -1,0 +1,216 @@
+YTZSTRAP IDEAS
+Updated after the v2.9 post-release review.
+Goal: make YTZStrap the most transparent Roblox utility available.
+
+Each idea lists the existing system it extends (architecture principle: extend before you create)
+and how it stays measurable, validated and reversible.
+Duplicates are removed: overlapping ideas are merged into the entry named in brackets.
+
+=====================================================================
+HIGH PRIORITY  (v2.9.x: close gaps left by v2.7-v2.9)
+=====================================================================
+
+1. Launch History + Launch Success Statistics
+   What: every launch, whatever started it (account, batch, Auto-Rejoin, Solo default client,
+   browser link): time, account alias, place, launch method, the process that appeared
+   (name, launch method, compatibility), and the outcome:
+   started, joined, failed (with the DescribeLaunchError reason) or handed to Roblox's launcher.
+   Statistics: success rate per method, per account and per 7 / 30 days; time from click to
+   process and from click to in-game; the most common failure reasons.
+   Why: users cannot see "did my launch work, and why not". It also turns the v2.9 Standard
+   Launch "verified" flag into a measured success rate instead of a single timestamp.
+   Extends: SessionHistoryManager (it already has a Launch event kind), RobloxLauncher.NoteLaunch /
+   ClientStarted (v2.9), RobloxProcessIdentity, LogAnalyzer (for the "joined server" marker).
+   Fixes: browser links are started by the separate bootstrapper process, so its NoteLaunch is
+   lost today. Both processes should append to one small launch log in StrapData.
+   Merged in: "Launch Timeline", "why did my launch fail", "Standard launch verification history".
+
+2. One Roblox client identity everywhere
+   What: Process Tuner, ClientHealthMonitor, SystemMonitor, WindowArranger, IsolatedClientManager
+   and Solo Game Boost all find clients by the name "RobloxPlayerBeta" only. v2.9's
+   RobloxProcessIdentity also finds "Roblox Game Client" / renamed / Store clients, but only the
+   Compatibility page uses it. Route every monitor through it.
+   Why: if Roblox's launcher ever starts a differently named client, the Standard Launch would
+   silently lose tuning, health and sessions. This is the biggest launch-monitoring risk in v2.9.
+   Extends: RobloxProcessIdentity.GameProcessNames (one list, used by everything).
+
+3. Standard Launch process tracking
+   What: after a hand-off to Roblox's launcher, link the new client to that launch: parent
+   process (RobloxPlayerLauncher) plus a start-time window. The Standard launch then gets a PID,
+   Solo Strap protection and a definite "verified" result.
+   Why: v2.9 attributes Standard clients by timing only and cannot protect them in Solo Strap.
+   Extends: RobloxLauncher.LastStandardHandOffUtc, ProcessTuner.ProtectMainPid.
+
+4. Denser trend data without a new service
+   What: save a trend snapshot when events that already happen occur: session end,
+   Scheduled Maintenance run, a measured change. Keep at most one per hour.
+   Why: Insights trends say "Not enough data" for weeks unless the user presses Save Snapshot.
+   Extends: HealthSnapshotStore, SessionHistoryManager events, MaintenanceScheduler.
+
+5. Make third-party contact visible today
+   What: show "Online region lookup (ipinfo.io)" as an explicit item on Privacy & Security and
+   Transparency, with its on / off state and what is sent (the game server's IP; your own IP is
+   seen by ipinfo.io as with any request). Show the Discord webhook and update-check hosts
+   the same way.
+   Why: it is opt-in already, but only explained in a setting label. This is the cheapest step
+   before the Network Activity Viewer (v3.0).
+   Extends: PrivacySecurityControl card data.
+
+6. Real-world launch test checklist in the app
+   What: a "Test This Method" action on Appearance > Compatibility: one guided launch per
+   method, recorded in Launch History (success, process name, joined), with no account needed
+   for the default-client test.
+   Why: v2.9 shipped without the manual 3-method test. Users and the developer need the same
+   repeatable check.
+   Extends: StartStrapDefaultClient, Launch History (1).
+
+=====================================================================
+v3.0 CANDIDATES  (the Transparency Update)
+=====================================================================
+
+7. Network Activity Viewer
+   What: a live and historical list of every request YTZStrap makes: time, host
+   (auth.roblox.com, gamejoin.roblox.com, api.github.com, ipinfo.io, discord.com …), the feature
+   that made it, method, status, size and duration. Never headers, cookies, tickets or bodies.
+   Grouped by host and feature, with a 24-hour summary ("214 requests, all to Roblox and GitHub").
+   How: one shared DelegatingHandler (an activity recorder) added to the six HttpClients:
+   RobloxLauncher, ServerTracker, ServerBrowser, UpdateManager, WebhookNotifier and the
+   player / presence lookups. A ring buffer in memory plus an optional daily log in StrapData.
+   Validated: an "unexpected host" check flags any host not on the documented list.
+   Merged in: "Connection log", "Which servers does YTZStrap talk to".
+
+8. Data Access Viewer
+   What: everything YTZStrap reads and keeps, by category, with live facts:
+   - Stored: each StrapData file, its purpose, size, last write and encryption (DPAPI / AES-GCM / plain);
+   - Read: Roblox folders, log files, registry keys (graphics preference, protocol handler,
+     Windows settings) and process names. Each shows the feature that reads it and when it last did.
+   - Open the folder, export the inventory, delete a category (with a backup first).
+   Why: "what does it know about me" gets a real answer instead of a static page.
+   Extends: StorageManager, StrapConfigBackup (which already knows every StrapData file),
+   WindowsOptimizer backup.
+   Merged in: "Local data inventory", "Per-account data export / delete" (as one action per account).
+
+9. System Change Ledger  (part of Data Access Viewer)
+   What: everything YTZStrap has changed on this PC and how to undo each change:
+   Windows settings (backup v3), Roblox graphics preference, the roblox-player: handler, mods in
+   the isolated client, scheduled tasks and shortcuts.
+   Shows: one list, each with "restore this", plus "Preview Uninstall: what will be put back".
+   Extends: WindowsOptimizer backup + Verification History + RestoreHealthChecker + InstallManager.
+   Merged in: "Uninstall preview", "What did YTZStrap change", Backup & Restore Health detail.
+
+10. Transparency Reports
+   What: a generated, human-readable report (Markdown and a self-contained HTML file) that can be
+   read without YTZStrap: launches and success (1), network activity summary (7), data stored
+   and read (8), changes made and their restore state (9), security audit result (11), and the
+   privacy settings in force (12). On demand, or monthly via Scheduled Maintenance
+   (ReportGeneration already exists). Scrubbed like the diagnostic package.
+   Why: one artifact a user can share, or post when asked "is this safe?".
+   Extends: DiagnosticPackage + DiagnosticReport.Sanitize + MaintenanceTasks.ReportGeneration.
+   Merged in: "Monthly report", "Export my data report", diagnostic package "summary view".
+
+11. Security Audit System
+   What: a read-only self-check, scored like the Health Score, with one-click fixes where safe:
+   - Cookies: DPAPI-encrypted, never in plain text in any StrapData / log file (scan);
+     accounts not used for 90+ days (suggest removal);
+   - Password lock: on or off, KDF strength;
+   - StrapData and install folder permissions (only the current user plus SYSTEM / Administrators);
+   - The running exe matches the SHA-256 of its GitHub release (UpdateManager already checks downloads);
+   - The roblox-player: handler points to Roblox or this YTZStrap (detects hijacking by
+     another program);
+   - Backups: encrypted, readable and restorable (RestoreHealthChecker);
+   - Webhook URLs stored, network hosts outside the documented list (7).
+   Why: proves the security claims on the Privacy page instead of only stating them.
+   Extends: Repair Wizard / HealthItem scoring, RestoreHealthChecker, UpdateManager hash check,
+   BootstrapLauncher handler checks (v2.9).
+   Merged in: "Cookie safety check", "Integrity check", "Handler hijack detection".
+
+12. Privacy Mode
+   What: one switch that turns off everything that leaves the PC except Roblox itself, and hides
+   identifying text on screen:
+   - Off: ipinfo.io lookup, Discord Rich Presence and webhooks, the update check (manual only);
+   - Hidden: account aliases, usernames, place names and server regions in the UI, HUD,
+     window titles (RobloxWindowBrander) and screenshots. Useful while streaming.
+   The Network Activity Viewer (7) proves it: no host other than *.roblox.com is contacted.
+   Reversible: it remembers and restores each setting it turned off.
+   Merged in: "Streamer Mode", "Offline mode (except Roblox)".
+
+13. Live launch monitor
+   What: while a launch runs, a stage view: ticket requested, client started (method, process
+   name), window shown, joined server (from logs), with timings. It feeds Launch History (1).
+   Extends: BootstrapSplashForm steps, LogAnalyzer, RobloxProcessIdentity.
+
+14. Code-driven Privacy & Transparency pages
+   What: build the Privacy & Security / Transparency card text from the same catalogs the code
+   uses: network hosts (7), StrapData files (8), launch methods (LaunchMethods), so the pages
+   cannot drift from the behavior. Add an audit test that fails when a new host or file is not
+   documented.
+   Why: today they are hand-written strings; v2.9 already has two pages to keep in sync.
+
+15. Compatibility auto-advice
+   What: when a tool that needs RobloxPlayerBeta.exe starts while the Standard Launch is in use,
+   show a one-time notice offering the RobloxPlayerBeta Launch. It is never switched automatically.
+   Extends: ThirdPartyTools.Detect on launch (no polling), LaunchMethods.Recommend.
+
+=====================================================================
+LONG-TERM FUTURE
+=====================================================================
+
+16. Per-account and per-game launch method
+   Each account or Per-Game Profile can override the launch method (e.g. Main on Enhanced, alts
+   on RobloxPlayerBeta). Expected to be requested by Multi-Alt users.
+   Extends: GameProfileManager, SavedAccount.
+
+17. Signed, verifiable releases
+   Code signing (no SmartScreen warning), a published SBOM, and release SHA-256 values shown in
+   the app and in Transparency Reports. Later: reproducible builds so anyone can rebuild the exe
+   and get the same hash.
+
+18. TRANSPARENCY.md in the repository
+   Generated from the same catalogs as (14): every host, file, registry key and permission, per
+   release, so it can be reviewed before installing.
+
+19. Account health and session safety
+   Cookie age, last successful ticket, rate-limit / quarantine history (the v2.3 web gate) per
+   account, so cookie problems are explained before a launch fails.
+   Extends: AccountStatusManager, the web gate.
+
+20. Notification center
+   One place for launch failures, rejoins, verification results, audit findings and update notes,
+   instead of only the status bar.
+
+21. Localization of the trust pages first
+   Privacy, Transparency and the Security Audit in the users' languages, because trust text is the
+   most important text to understand.
+
+=====================================================================
+RESEARCH IDEAS
+=====================================================================
+
+22. Real FPS without touching Roblox
+   ETW / PresentMon-style DXGI present events read from Windows, never from Roblox's memory.
+   Would replace the FPS Potential estimate with measured FPS and frame times.
+   Questions: does it need Administrator rights; overhead; and how to say plainly that it
+   observes Windows events, not the game.
+
+23. Read-only GPU driver settings
+   NVAPI (NVIDIA) / ADLX (AMD) loaded only in YTZStrap's own process, to validate Low Latency
+   Mode, Anti-Lag and Resizable BAR (today "Manual"). Questions: licensing, extra DLLs, and
+   keeping "nothing is injected into Roblox" literally true.
+
+24. Future Roblox client identities
+   Track Roblox's launcher / client changes (new app, new process names, launcher-only updates)
+   and what can be safely detected without opening the game process.
+   Feeds RobloxProcessIdentity (2).
+
+25. Definitive "joined" signal for launch success
+   Which Roblox log lines reliably mean "in a server" across client versions, to make Launch
+   Success Statistics (1) exact rather than inferred.
+
+26. Per-process network view for Roblox
+   Whether Windows' own counters (no packet capture, no driver) can show Roblox's connection
+   quality per client, extending the Network Activity Viewer from YTZStrap's traffic to latency
+   insight. Privacy constraint: counts and timings only, never contents.
+
+27. Independent review
+   Feasibility of an external security review or a public bug-bounty-style process for a free
+   GPL project, and how to present its results inside Transparency Reports.

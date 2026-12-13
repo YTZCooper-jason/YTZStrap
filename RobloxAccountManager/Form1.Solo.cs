@@ -566,11 +566,23 @@ public partial class Form1
 
         try
         {
-            // v2.8 Launch Method: the Standard Roblox Launch starts Roblox's own client as installed.
+            // v2.9 Launch Method: the Standard Roblox Launch opens the Roblox app through Roblox's own
+            // launcher; the RobloxPlayerBeta Launch starts Roblox's own client as installed.
+            if (LaunchMethods.IsStandard(RobloxLauncher.Method))
+            {
+                InputCoordinator.NotifyClientLaunching(10);
+                bool opened = BootstrapLauncher.OpenWithRobloxLauncher("roblox-player:1+launchmode:app", out string launcherNote);
+                if (opened) RobloxLauncher.NoteLaunch(LaunchMethods.Standard, null);
+                lblStatus.Text = opened
+                    ? "Started Roblox through Roblox's own launcher (Standard Roblox Launch: " + launcherNote + ")."
+                    : "Roblox could not be started: " + launcherNote;
+                return;
+            }
+
             bool standard = RobloxLauncher.StandardLaunch;
 
             // v1.9: the isolated YTZStrap client, cloned / refreshed on a worker first.
-            lblStatus.Text = standard ? "Starting Roblox's own client (Standard Roblox Launch)…" : "Preparing the YTZStrap client…";
+            lblStatus.Text = standard ? "Starting Roblox's own client (RobloxPlayerBeta Launch)…" : "Preparing the YTZStrap client…";
             string? player = standard
                 ? await Task.Run(RobloxLauncher.FindVanillaRobloxPlayerBetaPath)
                 : (await Task.Run(IsolatedClientManager.EnsureSynced)).PlayerPath;
@@ -591,9 +603,10 @@ public partial class Form1
 
                 // v1.9: a cookie-less Solo launch is the protected Main client too.
                 if (started != null && IsStrapSoloMode) ProcessTuner.ProtectMainPid(started.Id, "Solo default client");
+                RobloxLauncher.NoteLaunch(standard ? LaunchMethods.PlayerBeta : LaunchMethods.Enhanced, started?.Id);
 
                 lblStatus.Text = standard
-                    ? "Started Roblox's own client (Standard Roblox Launch: no " + AppBrand.Name + " FastFlags or mods)."
+                    ? "Started RobloxPlayerBeta.exe (RobloxPlayerBeta Launch: no " + AppBrand.Name + " FastFlags or mods)."
                     : "Started the Roblox app with the Single-Account Main FastFlags and Mods.";
                 return;
             }

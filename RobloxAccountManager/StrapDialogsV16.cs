@@ -379,14 +379,14 @@ public sealed class WhatsNewDialog : StrapDialogBase
 {
     public static readonly IReadOnlyList<(string Title, string Text)> Highlights = new[]
     {
-        // v2.8 highlights: Performance Intelligence & User Trust (with the v2.7 essentials).
-        ("Performance Intelligence", "Windows & Gaming > Intelligence: scores, the likely limiter (CPU, GPU, memory, latency) and FPS diagnostics."),
-        ("One-Click Fixes", "Apply Fix on a recommendation: backed up, applied, read back and re-scored. Fix All Supported does them in one run."),
-        ("Graphics Preference Manager", "Windows & Gaming > Graphics: run Roblox on the dedicated GPU, validate it or restore the original assignment."),
-        ("Performance Verification", "Every optimization, profile, fix and GPU change shows the scores before and after, kept in a history."),
-        ("Launch Method", "Appearance > Launch Method: " + AppBrand.Name + " Enhanced Launch (recommended) or the Standard Roblox Launch."),
-        ("Privacy & Security", "About > Privacy & Security: what " + AppBrand.Name + " accesses, why, what is stored and what never is."),
-        ("Gaming Suite (v2.7)", "Gaming Performance, GPU detection, Gaming Profiles and Backup & Restore Health, all still restorable.")
+        // v2.9 highlights: Performance Intelligence Refinement & Launch Compatibility (with the v2.8 essentials).
+        ("RobloxPlayerBeta Launch", "Appearance > Launch Method: a third method that starts RobloxPlayerBeta.exe directly, for FPS counters, overlays and scripts."),
+        ("Launch Compatibility", "Appearance > Compatibility: validation with repairs, detected Roblox processes and tools, and the recommended method."),
+        ("Compatibility Matrix", "Compare Enhanced, RobloxPlayerBeta and Standard feature by feature before you switch. v2.8 Standard is migrated."),
+        ("Graphics Assignment", "Windows & Gaming > Graphics: Current GPU, Recommended GPU, Expected Impact, and validation by measurement."),
+        ("Insights & Trends", "Windows & Gaming > Insights: trends of your scores, why you are limited, confidence, and NVIDIA / AMD / Intel tips."),
+        ("Transparency", "About > Transparency: launch methods, backups, data, cookies, diagnostics and reports, in plain words."),
+        ("Performance Intelligence (v2.8)", "Limiter detection, one-click fixes, verification history and the Graphics Preference Manager, all restorable.")
     };
 
     /// <summary>

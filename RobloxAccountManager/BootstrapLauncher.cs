@@ -502,13 +502,24 @@ public static class BootstrapLauncher
             return forwarded ? 0 : 1;
         }
 
-        // v2.8 Launch Method: with the Standard Roblox Launch, a browser link goes to Roblox's own handler.
-        if (IsStandardLaunchSaved())
+        // v2.8 / v2.9 Launch Method: with the Standard Roblox Launch, a browser link goes to Roblox's
+        // own launcher workflow; with the RobloxPlayerBeta Launch, straight to the stock RobloxPlayerBeta.exe.
+        string method = SavedLaunchMethod();
+        if (LaunchMethods.IsStandard(method))
         {
-            bool forwarded = ForwardToRoblox(uri, out string note);
+            bool forwarded = OpenWithRobloxLauncher(uri, out string note);
+            RobloxLauncher.NoteLaunch(LaunchMethods.Standard, null);
             Log("Standard Roblox Launch: " + (forwarded ? "forwarded, " : "forward failed, ") + note);
             if (!forwarded) MessageBox.Show(note, AppBrand.Name, MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return forwarded ? 0 : 1;
+        }
+
+        if (LaunchMethods.IsPlayerBeta(method))
+        {
+            bool started = StartStockPlayerForLink(args, out string note);
+            Log("RobloxPlayerBeta Launch: " + note);
+            if (!started) MessageBox.Show(note, AppBrand.Name, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return started ? 0 : 1;
         }
 
         int exitCode = 0;
@@ -628,15 +639,46 @@ public static class BootstrapLauncher
         return code;
     }
 
-    /// <summary>v2.8: whether the saved launch method is the Standard Roblox Launch.</summary>
-    private static bool IsStandardLaunchSaved()
+    /// <summary>v2.9: the saved launch method (v2.8 values migrated by StrapSettings.Validate); Enhanced when unreadable.</summary>
+    private static string SavedLaunchMethod()
     {
         try
         {
-            return LaunchMethods.IsStandard(StrapSettings.Load(Path.Combine(DataFolder, StrapSettings.FileName)).LaunchMethod);
+            return LaunchMethods.Parse(StrapSettings.Load(Path.Combine(DataFolder, StrapSettings.FileName)).LaunchMethod);
         }
         catch
         {
+            return LaunchMethods.Enhanced;
+        }
+    }
+
+    /// <summary>
+    /// v2.9 RobloxPlayerBeta Launch of a browser link: the stock RobloxPlayerBeta.exe with the
+    /// link's ticket and place (the same command line as the Enhanced launch, no mods or FastFlags).
+    /// </summary>
+    private static bool StartStockPlayerForLink(RobloxProtocolArgs args, out string note)
+    {
+        try
+        {
+            LiveClientGuard.ThrowIfLaunchBlocked();
+            string? player = RobloxLauncher.FindVanillaRobloxPlayerBetaPath();
+            if (player == null) return ForwardToRoblox(args.RawUri, out note); // Roblox's installer takes over
+
+            using Process? started = Process.Start(new ProcessStartInfo
+            {
+                FileName = player,
+                Arguments = args.BuildPlayerArguments(),
+                WorkingDirectory = Path.GetDirectoryName(player) ?? string.Empty,
+                UseShellExecute = false
+            });
+            if (started != null && IsSoloModeSaved()) ProcessTuner.ProtectMainPid(started.Id, "Solo browser link");
+            RobloxLauncher.NoteLaunch(LaunchMethods.PlayerBeta, started?.Id);
+            note = "started the stock " + RobloxLauncher.PlayerExeFileName + (args.PlaceId > 0 ? " (place " + args.PlaceId + ")" : string.Empty) + ".";
+            return true;
+        }
+        catch (Exception ex)
+        {
+            note = "Could not start " + RobloxLauncher.PlayerExeFileName + ": " + ex.Message;
             return false;
         }
     }
@@ -814,6 +856,105 @@ public static class BootstrapLauncher
             note = "Could not hand the link to Roblox: " + ex.Message;
             return false;
         }
+    }
+
+    /// <summary>
+    /// v2.9: the exe of Roblox's own roblox-player: handler (never a YTZStrap one): the handler
+    /// YTZStrap replaced when it is registered, otherwise the one registered now; null when there
+    /// is none or its exe is gone. Registry reads only.
+    /// </summary>
+    public static string? FindRobloxHandlerExe()
+    {
+        try
+        {
+            string? command = RobloxHandlerCommand();
+            if (command == null || IsStrapCommand(command) || !TrySplitCommand(command, "x", out string exe, out _)) return null;
+            return File.Exists(exe) && !string.Equals(Path.GetFullPath(exe), Path.GetFullPath(ExecutablePath), StringComparison.OrdinalIgnoreCase) ? exe : null;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// v2.9: Roblox's own handler command: the one registered now, or, while any YTZStrap copy
+    /// (this one, an installed or a portable copy) holds roblox-player:, the one it replaced.
+    /// </summary>
+    private static string? RobloxHandlerCommand()
+    {
+        string? current = ReadCommand(Registry.CurrentUser, ProtocolKeyPath) ?? ReadCommand(Registry.ClassesRoot, ProtocolScheme);
+        return current == null || IsStrapCommand(current) ? GetPreviousCommand() : current;
+    }
+
+    /// <summary>v2.9: whether a YTZStrap copy other than this one holds roblox-player: (an installed and a portable copy).</summary>
+    public static bool IsOtherStrapCopyRegistered()
+    {
+        string? current = ReadCommand(Registry.CurrentUser, ProtocolKeyPath) ?? ReadCommand(Registry.ClassesRoot, ProtocolScheme);
+        return IsStrapCommand(current) && !IsOwnCommand(current);
+    }
+
+    /// <summary>v2.9: Roblox's own launcher (RobloxPlayerLauncher.exe beside the newest stock client), or null.</summary>
+    public static string? FindRobloxPlayerLauncherExe()
+    {
+        try
+        {
+            string? stock = RobloxLauncher.FindVanillaRobloxPlayerBetaPath();
+            string? folder = stock == null ? null : Path.GetDirectoryName(stock);
+            string? launcher = folder == null ? null : Path.Combine(folder, RobloxLauncher.PlayerLauncherExeName);
+            return launcher != null && File.Exists(launcher) ? launcher : null;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// v2.9 Standard Roblox Launch: opens uri through Roblox's own launcher workflow: Roblox's
+    /// registered handler first, then RobloxPlayerLauncher.exe, then (Roblox's own fallback) the
+    /// stock RobloxPlayerBeta.exe, which handles roblox-player: URIs itself. Never this exe.
+    /// </summary>
+    public static bool OpenWithRobloxLauncher(string uri, out string note)
+    {
+        if (LiveClientGuard.BackgroundTuneDisabled)
+        {
+            note = LiveClientGuard.LaunchBlockedNote;
+            return false;
+        }
+
+        try
+        {
+            string? handler = FindRobloxHandlerExe();
+            string? command = handler == null ? null : RobloxHandlerCommand();
+            if (handler != null && command != null && TrySplitCommand(command, uri, out string exe, out string arguments))
+            {
+                Process.Start(new ProcessStartInfo { FileName = exe, Arguments = arguments, UseShellExecute = false })?.Dispose();
+                note = "opened with Roblox's handler " + Path.GetFileName(exe);
+                return true;
+            }
+
+            string? launcher = FindRobloxPlayerLauncherExe();
+            if (launcher != null)
+            {
+                Process.Start(new ProcessStartInfo
+                {
+                    FileName = launcher,
+                    Arguments = "\"" + uri + "\"",
+                    WorkingDirectory = Path.GetDirectoryName(launcher) ?? string.Empty,
+                    UseShellExecute = false
+                })?.Dispose();
+                note = "opened with " + Path.GetFileName(launcher);
+                return true;
+            }
+        }
+        catch (Exception ex)
+        {
+            note = "Could not hand the link to Roblox's launcher: " + ex.Message;
+            return false;
+        }
+
+        return ForwardToRoblox(uri, out note);
     }
 
     /// <summary>Splits a shell command template ("C:\x.exe" "%1" or C:\x.exe %1) and fills in %1.</summary>

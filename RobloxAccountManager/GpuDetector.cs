@@ -31,9 +31,13 @@ public sealed record GpuAdapterInfo(
     string DriverVersion,
     string VendorDriverVersion,
     DateTime? DriverDate,
-    bool Integrated)
+    bool Integrated,
+    string Luid = "")
 {
     public string VendorName => GpuDetector.VendorName(Vendor);
+
+    /// <summary>"NVIDIA GeForce GTX 1650 Ti", not "NVIDIA NVIDIA GeForce…": the vendor only when the model lacks it.</summary>
+    public string DisplayName => Model.Contains(VendorName, StringComparison.OrdinalIgnoreCase) || Vendor == GpuVendor.Unknown ? Model : VendorName + " " + Model;
 
     /// <summary>Whole days since the driver was released (null when Windows does not report a date).</summary>
     public int? DriverAgeDays(DateTime nowUtc) => DriverDate is DateTime d ? Math.Max(0, (int)(nowUtc.Date - d.Date).TotalDays) : null;
@@ -134,7 +138,7 @@ public static class GpuDetector
         foreach (DxgiAdapter dx in EnumerateDxgi())
         {
             (string Desc, string Version, DateTime? Date, long Memory) driver = drivers.FirstOrDefault(d => string.Equals(d.Desc, dx.Description, StringComparison.OrdinalIgnoreCase));
-            adapters.Add(Make(dx.Description, VendorOf(dx.VendorId, dx.Description), dx.Dedicated, dx.Shared, driver.Version, driver.Date));
+            adapters.Add(Make(dx.Description, VendorOf(dx.VendorId, dx.Description), dx.Dedicated, dx.Shared, driver.Version, driver.Date) with { Luid = dx.Luid });
         }
 
         if (adapters.Count == 0)
@@ -153,11 +157,45 @@ public static class GpuDetector
 
     private static GpuAdapterInfo Make(string model, GpuVendor vendor, long dedicated, long shared, string? version, DateTime? date)
     {
-        // Integrated GPUs report little or no dedicated memory (they borrow system RAM).
-        bool integrated = dedicated < 512L * 1024 * 1024 || (vendor == GpuVendor.Intel && !model.Contains("Arc", StringComparison.OrdinalIgnoreCase));
         string driver = string.IsNullOrEmpty(version) ? "Unknown" : version;
-        return new GpuAdapterInfo(model.Trim(), vendor, dedicated, shared, driver, VendorVersion(vendor, driver), date, integrated);
+        return new GpuAdapterInfo(model.Trim(), vendor, dedicated, shared, driver, VendorVersion(vendor, driver), date, IsIntegrated(model, vendor, dedicated));
     }
+
+    /// <summary>
+    /// v2.9 integrated / dedicated detection by vendor and model (v2.8 used the memory size and
+    /// "Intel without Arc" alone, which called an AMD APU with a 512 MB carve-out dedicated and an
+    /// Intel Core Ultra "Arc Graphics" iGPU dedicated):
+    /// NVIDIA: always dedicated. Intel: dedicated only for an Arc A / B / Pro card with 2 GB or more.
+    /// AMD: integrated for Radeon "Graphics" / Vega / 600M-800M names or up to 2 GB of carve-out;
+    /// dedicated for RX / Pro / FirePro / Instinct. Unknown: integrated below 512 MB.
+    /// </summary>
+    public static bool IsIntegrated(string model, GpuVendor vendor, long dedicatedBytes)
+    {
+        const long Mb = 1024L * 1024;
+        string m = model.Trim();
+        switch (vendor)
+        {
+            case GpuVendor.Nvidia:
+                return false;
+            case GpuVendor.Intel:
+                bool arcCard = System.Text.RegularExpressions.Regex.IsMatch(m, @"\bArc(\(TM\))?\s+(A|B)\d{3}|\bArc(\(TM\))?\s+Pro\b",
+                    System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+                return !(arcCard && dedicatedBytes >= 2048 * Mb);
+            case GpuVendor.Amd:
+                bool discrete = System.Text.RegularExpressions.Regex.IsMatch(m, @"\b(RX|Pro|FirePro|Instinct)\b|\bR[579]\s",
+                    System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+                bool apuName = System.Text.RegularExpressions.Regex.IsMatch(m, @"Radeon(\(TM\))?\s+(Graphics|Vega)|Vega\s+\d+\s+Graphics|Radeon\s+\d{3}M\b",
+                    System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+                if (discrete && !apuName) return dedicatedBytes > 0 && dedicatedBytes < 512 * Mb;
+                return apuName || dedicatedBytes <= 2048 * Mb;
+            default:
+                return dedicatedBytes < 512 * Mb;
+        }
+    }
+
+    /// <summary>v2.9: the adapter whose LUID ("luid_0x00000000_0x0000d1a5") Windows' GPU counters name, or null.</summary>
+    public static GpuAdapterInfo? AdapterByLuid(GpuReport report, string luid) =>
+        string.IsNullOrEmpty(luid) ? null : report.Adapters.FirstOrDefault(a => a.Luid.Length > 0 && string.Equals(a.Luid, luid, StringComparison.OrdinalIgnoreCase));
 
     /// <summary>NVIDIA's own numbering from the Windows driver version (31.0.15.5222 -> 552.22); others as Windows shows them.</summary>
     public static string VendorVersion(GpuVendor vendor, string windowsVersion)
@@ -279,7 +317,7 @@ public static class GpuDetector
     // DXGI (vtable calls: no COM wrapper, no extra package)
     // =====================================================================
 
-    private readonly record struct DxgiAdapter(string Description, uint VendorId, long Dedicated, long Shared);
+    private readonly record struct DxgiAdapter(string Description, uint VendorId, long Dedicated, long Shared, string Luid);
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
     private struct DxgiAdapterDesc1
@@ -336,7 +374,9 @@ public static class GpuDetector
                     if ((desc.Flags & DxgiAdapterFlagSoftware) != 0 || desc.VendorId == 0x1414) continue; // Microsoft Basic Render Driver
                     string name = (desc.Description ?? string.Empty).Trim();
                     if (name.Length == 0 || list.Any(a => a.Description == name && a.VendorId == desc.VendorId)) continue;
-                    list.Add(new DxgiAdapter(name, desc.VendorId, (long)desc.DedicatedVideoMemory, (long)desc.SharedSystemMemory));
+                    // v2.9: the LUID as Windows' "GPU Engine" counter instances write it (luid_0xHIGH_0xLOW).
+                    string luid = "luid_0x" + desc.LuidHigh.ToString("x8", CultureInfo.InvariantCulture) + "_0x" + desc.LuidLow.ToString("x8", CultureInfo.InvariantCulture);
+                    list.Add(new DxgiAdapter(name, desc.VendorId, (long)desc.DedicatedVideoMemory, (long)desc.SharedSystemMemory, luid));
                 }
                 finally
                 {

@@ -437,6 +437,10 @@ public sealed class HealthSnapshotRecord
     public int? GamingScore { get; set; }
     public int? GamingReadiness { get; set; }
 
+    // v2.9 Performance Trends: FPS stability and the latency stability score (absent in older snapshots).
+    public int? FpsStability { get; set; }
+    public int? LatencyQuality { get; set; }
+
     /// <summary>v2.7: why it was saved ("Before Competitive", "After Competitive"); empty for a manual snapshot.</summary>
     public string Note { get; set; } = string.Empty;
 
@@ -478,6 +482,7 @@ public sealed class HealthSnapshotRecord
         sb.AppendLine("Snapshot " + TakenUtc.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture) + " UTC  (" + AppVersion + ")");
         sb.AppendLine("Health Score " + Score + " / 100 (" + HealthScore.BandName(Band) + ")");
         if (GamingScore is int g) sb.AppendLine("Gaming Performance " + g + " / 100" + (GamingReadiness is int r ? ", Readiness " + r + " / 100" : string.Empty));
+        if (FpsStability is int fs) sb.AppendLine("FPS Stability " + fs + " / 100" + (LatencyQuality is int lq ? ", Latency Quality " + lq + " / 100" : string.Empty));
         if (Note.Length > 0) sb.AppendLine("Note: " + Note);
         sb.AppendLine("History: " + HistorySamples + " samples, best " + BestScore + ", worst " + WorstScore + ", average " + AverageScore +
                       (HourTrend is int t ? ", last-hour trend " + (t >= 0 ? "+" : "") + t : string.Empty));
@@ -628,6 +633,8 @@ public sealed class HealthSnapshotStore
             record.Issues = (record.Issues ?? new List<SnapshotIssue>()).Where(i => i != null).Take(100).ToList();
             record.Score = Math.Clamp(record.Score, 0, 100);
             record.Band = HealthScore.BandOf(record.Score);
+            if (record.FpsStability is int fps) record.FpsStability = Math.Clamp(fps, 0, 100);       // v2.9
+            if (record.LatencyQuality is int latency) record.LatencyQuality = Math.Clamp(latency, 0, 100);
 
             // A file from elsewhere is cleaned the same way, so nothing personal is shown.
             foreach (SnapshotIssue i in record.Issues)

@@ -156,7 +156,16 @@ public sealed class StrapSettings
     public bool ShowVerificationResults { get; set; } = true;
 
     // v2.8: "Enhanced" (YTZStrap's isolated client, the default) or "Standard" (Roblox's own client and launch flow).
+    // v2.9: "Enhanced", "PlayerBeta" (the stock RobloxPlayerBeta.exe, started directly: what the v2.8
+    // "Standard" did, so that value migrates here) or "StandardLauncher" (Roblox's own launcher workflow).
+    // A version that does not know a value uses its Enhanced default.
     public string LaunchMethod { get; set; } = RobloxAccountManager.LaunchMethods.Enhanced;
+
+    // v2.9: set once when a v2.8 value was migrated (shown on the Launch Method page); empty otherwise.
+    public string LaunchMethodMigratedFrom { get; set; } = string.Empty;
+
+    // v2.9 Compatibility Fallback: when a Standard Roblox Launch was last seen running as RobloxPlayerBeta.exe.
+    public DateTime? StandardLaunchVerifiedUtc { get; set; }
 
     private static readonly JsonSerializerOptions Options = new() { WriteIndented = true };
 
@@ -247,7 +256,14 @@ public sealed class StrapSettings
         }
 
         GamingVerificationHistory = GamingVerificationHistory.OrderByDescending(r => r.AtUtc).Take(GamingVerificationRecord.HistoryCapacity).ToList();
+        // v2.9: the v2.8 "Standard" started the stock RobloxPlayerBeta.exe directly: the PlayerBeta method now.
+        if (RobloxAccountManager.LaunchMethods.IsLegacyValue(LaunchMethod) && LaunchMethodMigratedFrom.Length == 0)
+        {
+            LaunchMethodMigratedFrom = "v2.8 Standard Roblox Launch (same behavior, now RobloxPlayerBeta Launch)";
+        }
+
         LaunchMethod = RobloxAccountManager.LaunchMethods.Parse(LaunchMethod);
+        if (StandardLaunchVerifiedUtc is DateTime verified && verified > DateTime.UtcNow.AddDays(1)) StandardLaunchVerifiedUtc = null;
     }
 
     public bool Save(string path)
@@ -861,6 +877,7 @@ public partial class Form1
         appearance.SoloOrder = 4;
         appearance.Pages.Add(("Appearance", tabStrapAppearance));
         appearance.Pages.Add(("Launch Method", tabYtzLaunchMethod)); // v2.8
+        appearance.Pages.Add(("Compatibility", tabYtzLaunchCompat)); // v2.9 Launch Compatibility
 
         // Phase 2 sections are appended, so the indices used above (for example
         // NavigateStrapPage(3, 1)) and a saved LastSection keep their meaning.
@@ -877,6 +894,7 @@ public partial class Form1
         about.Pages.Add(("Updates & Install", tabStrapUpdates)); // v1.3
         about.Pages.Add(("License", tabStrapLicense));           // v1.3
         about.Pages.Add(("Privacy & Security", tabYtzPrivacy));  // v2.8
+        about.Pages.Add(("Transparency", tabYtzTransparency)); // v2.9 Data & Launch Transparency
 
         _strapSections.Add(accounts);
         _strapSections.Add(engine);
@@ -937,6 +955,7 @@ public partial class Form1
         windows.Pages.Add(("Intelligence", tabYtzIntelligence)); // v2.8 Performance Intelligence
         windows.Pages.Add(("GPU & Profiles", tabYtzGpuProfiles)); // v2.7
         windows.Pages.Add(("Graphics", tabYtzGraphics));         // v2.8 Graphics Preference Manager
+        windows.Pages.Add(("Insights", tabYtzInsights));         // v2.9 Trends, limiter explanations, hardware recommendations
         _strapSections.Add(windows);
 
         // v2.3 (appended: index 12): Health Dashboard, in both modes. Solo Strap: right under
@@ -2745,6 +2764,7 @@ public partial class Form1
         ReapplyYtzHistoryChrome();     // v2.6: History
         ReapplyYtzGamingChrome();      // v2.7: Gaming Performance, GPU & Profiles
         ReapplyYtzV28Chrome();         // v2.8: Intelligence, Graphics, Launch Method, Privacy & Security
+        ReapplyYtzV29Chrome();         // v2.9: Compatibility, Insights, Transparency
 
         pnlStrapSidebar.Invalidate(true);
         pnlStrapHeader.Invalidate(true);

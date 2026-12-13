@@ -97,11 +97,60 @@ public static partial class RobloxLauncher
     public static string LastLaunchMethod { get; private set; } = string.Empty;
 
     /// <summary>
-    /// v2.8 Launch Method Selection: true = Standard Roblox Launch (start Roblox's own installed
-    /// client; the isolated YTZStrap copy is neither prepared nor started). Set by Form1 from
-    /// StrapSettings.LaunchMethod. False (the default) keeps the Enhanced launch of every earlier version.
+    /// v2.9 Launch Method Selection (LaunchMethods.Enhanced, PlayerBeta or Standard). Set by Form1
+    /// from StrapSettings.LaunchMethod. Enhanced (the default) keeps the launch of every earlier
+    /// version; PlayerBeta starts the stock RobloxPlayerBeta.exe directly (the v2.8 "Standard");
+    /// Standard hands a roblox-player: link to Roblox's own launcher.
     /// </summary>
-    public static bool StandardLaunch { get; set; }
+    public static string Method
+    {
+        get => _method;
+        set => _method = LaunchMethods.Parse(value);
+    }
+
+    private static string _method = LaunchMethods.Enhanced;
+
+    /// <summary>v2.8 compatibility: true when the method starts Roblox's own (stock) client.</summary>
+    public static bool StandardLaunch => LaunchMethods.UsesStockClient(_method);
+
+    public const string PlayerExeFileName = PlayerExeName;
+    public const string PlayerLauncherExeName = "RobloxPlayerLauncher.exe";
+
+    // v2.9: which method started which client (this process only), for Detected Launch Method.
+    private static readonly object LaunchNotesGate = new();
+    private static readonly Dictionary<int, string> LaunchedPids = new();
+
+    /// <summary>v2.9: when the last Standard Roblox Launch handed a link to Roblox's launcher (its pid is Roblox's).</summary>
+    public static DateTime LastStandardHandOffUtc { get; private set; } = DateTime.MinValue;
+
+    /// <summary>v2.9: raised after a client was started (or handed to Roblox's launcher), with the method.</summary>
+    public static event Action<string>? ClientStarted;
+
+    /// <summary>v2.9: records which method started a client (pid null: handed to Roblox's launcher).</summary>
+    public static void NoteLaunch(string method, int? pid)
+    {
+        lock (LaunchNotesGate)
+        {
+            if (pid is int id) LaunchedPids[id] = LaunchMethods.Parse(method);
+            else LastStandardHandOffUtc = DateTime.UtcNow;
+            if (LaunchedPids.Count > 256) LaunchedPids.Clear();
+        }
+
+        try
+        {
+            ClientStarted?.Invoke(LaunchMethods.Parse(method));
+        }
+        catch
+        {
+            // A listener's problem never fails a launch.
+        }
+    }
+
+    /// <summary>v2.9: the method that started this pid in this session, or null.</summary>
+    public static string? LaunchedBy(int pid)
+    {
+        lock (LaunchNotesGate) return LaunchedPids.TryGetValue(pid, out string? m) ? m : null;
+    }
 
     /// <summary>
     /// v2.6.1: What EnsureWindowedBoot reported for the most recent client start.
@@ -1706,7 +1755,7 @@ public static partial class RobloxLauncher
 
         // v1.9: build / refresh the isolated YTZStrap client off the UI thread (once per Roblox
         // version), so the pre-launch hooks and StartClient find it ready.
-        // v2.8: not for the Standard Roblox Launch, which starts Roblox's own client.
+        // v2.8: not for the RobloxPlayerBeta / Standard Roblox Launch, which start Roblox's own client.
         if (!StandardLaunch) await Task.Run(() => IsolatedClientManager.EnsureSynced()).ConfigureAwait(true);
 
         string ticket = await GetTicketAsync(cookie.Trim(), ticketReferer);
@@ -1736,9 +1785,30 @@ public static partial class RobloxLauncher
         // even if Roblox rewrote the file since the graphics profile was switched. Never throws.
         LastWindowedBootNote = EnsureWindowedBoot();
 
+        // v2.9 Standard Roblox Launch: the same ticket and place as a roblox-player: link, handed to
+        // Roblox's own launcher. While another Roblox client runs, Roblox's launcher can stop on its
+        // own update / file lock ("Error installing Roblox"), so that launch starts the stock
+        // RobloxPlayerBeta.exe directly instead (Multi-Alt keeps working; noted in LastLaunchMethod).
+        string method = _method;
+        bool clientRunning = LaunchMethods.IsStandard(method) && IsAnyRobloxClientRunning();
+        if (LaunchMethods.IsStandard(method) && !clientRunning)
+        {
+            string trackerId = savedBrowserTrackerId > 0 ? savedBrowserTrackerId.ToString(CultureInfo.InvariantCulture) : NewBrowserTrackerId();
+            string uri = BuildPlayUri(ticket, placeLauncherUrl, trackerId);
+            InputCoordinator.NotifyClientLaunching(10);
+            if (BootstrapLauncher.OpenWithRobloxLauncher(uri, out string note))
+            {
+                LastLaunchMethod = "Standard Roblox Launch: " + note;
+                NoteLaunch(LaunchMethods.Standard, null);
+                return;
+            }
+
+            throw new System.ComponentModel.Win32Exception("Roblox's launcher could not be started: " + note);
+        }
+
         // v1.9: the isolated YTZStrap client first (the one the pre-launch hooks modded). Only when
         // it cannot be built or started does the untouched stock client start (unmodded).
-        // v2.8: the Standard Roblox Launch starts only Roblox's own (stock) client.
+        // v2.8: the RobloxPlayerBeta Launch (v2.8 "Standard") starts only Roblox's own (stock) client.
         var candidates = new List<string>();
         string? isolated = StandardLaunch ? null : FindRobloxPlayerBetaPath();
         if (isolated != null) candidates.Add(isolated);
@@ -1786,11 +1856,16 @@ public static partial class RobloxLauncher
 
                 // v1.9: a Solo Strap launch is always the protected Main client.
                 if (started != null && SoloMainLaunches) ProcessTuner.ProtectMainPid(started.Id, "Solo Strap");
+                bool isolatedStart = IsolatedClientManager.IsIsolatedPath(betaExePath);
+                string startedBy = isolatedStart ? LaunchMethods.Enhanced : LaunchMethods.IsStandard(method) ? LaunchMethods.Standard : LaunchMethods.PlayerBeta;
+                int? startedPid = started?.Id;
                 started?.Dispose();
 
                 LastLaunchMethod = "RobloxPlayerBeta.exe (" + betaExePath + ")" +
-                                   (IsolatedClientManager.IsIsolatedPath(betaExePath) ? " [YTZStrap client]"
-                                       : StandardLaunch ? " [stock, Standard Roblox Launch]" : " [stock, unmodded]");
+                                   (isolatedStart ? " [YTZStrap client]"
+                                       : clientRunning ? " [stock, Standard Roblox Launch: direct start while another client runs]"
+                                       : StandardLaunch ? " [stock, RobloxPlayerBeta Launch]" : " [stock, unmodded]");
+                NoteLaunch(startedBy, startedPid);
                 return;
             }
             catch (System.ComponentModel.Win32Exception ex)
@@ -1802,6 +1877,40 @@ public static partial class RobloxLauncher
 
         throw new System.ComponentModel.Win32Exception(
             "RobloxPlayerBeta.exe was found but could not be started: " + lastError?.Message);
+    }
+
+    /// <summary>v2.9: the roblox-player: link a roblox.com Play click produces, for Roblox's own launcher.</summary>
+    public static string BuildPlayUri(string ticket, string placeLauncherUrl, string browserTrackerId)
+    {
+        long launchTime = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        return "roblox-player:1+launchmode:play+gameinfo:" + ticket +
+               "+launchtime:" + launchTime.ToString(CultureInfo.InvariantCulture) +
+               "+placelauncherurl:" + Uri.EscapeDataString(placeLauncherUrl) +
+               "+browsertrackerid:" + browserTrackerId +
+               "+robloxLocale:en_us+gameLocale:en_us";
+    }
+
+    /// <summary>v2.9: whether any Roblox game client (any identity RobloxProcessIdentity knows) is running. Never throws.</summary>
+    private static bool IsAnyRobloxClientRunning()
+    {
+        foreach (string name in RobloxProcessIdentity.GameProcessNames)
+        {
+            Process[] processes;
+            try
+            {
+                processes = Process.GetProcessesByName(name);
+            }
+            catch
+            {
+                continue;
+            }
+
+            bool any = processes.Length > 0;
+            foreach (Process p in processes) p.Dispose();
+            if (any) return true;
+        }
+
+        return false;
     }
 
     // ---------- Launching (all routed through LaunchClientAsync) ----------

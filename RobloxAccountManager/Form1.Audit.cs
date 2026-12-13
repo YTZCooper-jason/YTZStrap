@@ -72,6 +72,7 @@ public partial class Form1
                         if (page == tabYtzHistory) await WaitForYtzHistorySampleAsync(); // v2.6
                         if (page == tabYtzGaming || page == tabYtzGpuProfiles) await WaitForYtzGamingSampleAsync(); // v2.7
                         await WaitForYtzV28PageAsync(page); // v2.8: Intelligence, Graphics, Launch Method
+                        await WaitForYtzV29PageAsync(page); // v2.9: Compatibility, Insights
                         string name = (mode == AppModeSolo ? "Solo" : "MultiAlt") + " - " + _strapSections[s].Title + " - " + _strapSections[s].Pages[p].Label;
                         List<string> found = AuditYtzPage(page);
                         if (page == tabYtzWinOpt) found.AddRange(AuditYtzWinOptButtonLabels()); // v2.2: both labels fit

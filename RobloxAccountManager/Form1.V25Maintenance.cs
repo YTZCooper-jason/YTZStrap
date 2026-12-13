@@ -346,6 +346,8 @@ public partial class Form1
         {
             record.GamingScore = gaming.Score;
             record.GamingReadiness = gaming.Readiness;
+            record.FpsStability = gaming.FrameStability; // v2.9 Performance Trends
+            record.LatencyQuality = gaming.Latency.StabilityScore;
         }
 
         return record;

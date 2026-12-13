@@ -30,7 +30,7 @@ public partial class Form1
     private DateTime _ytzGraphicsShownUtc = DateTime.MinValue;
     private bool _ytzGraphicsRefreshing;
 
-    private bool YtzV28GamingPageOpen => tabYtzIntelligence != null && (tabMain.SelectedTab == tabYtzIntelligence || tabMain.SelectedTab == tabYtzGraphics);
+    private bool YtzV28GamingPageOpen => tabYtzIntelligence != null && (tabMain.SelectedTab == tabYtzIntelligence || tabMain.SelectedTab == tabYtzGraphics || YtzInsightsOpen);
 
     private IReadOnlyList<GamingVerificationRecord> YtzVerificationHistory => _strapSettings.GamingVerificationHistory;
 
@@ -66,7 +66,7 @@ public partial class Form1
         tabYtzPrivacy.Controls.Add(ytzPrivacyView);
 
         // v2.8 Launch Method: the saved choice applies to every launch from the start.
-        RobloxLauncher.StandardLaunch = LaunchMethods.IsStandard(_strapSettings.LaunchMethod);
+        RobloxLauncher.Method = _strapSettings.LaunchMethod;
 
         tabMain.SelectedIndexChanged += async (_, _) =>
         {
@@ -107,6 +107,7 @@ public partial class Form1
         if (ytzIntelView == null) return;
         ytzIntelView.ShowReport(_ytzGaming.Latest, CurrentYtzActionableRecommendations(), YtzVerificationHistory);
         if (tabMain.SelectedTab == tabYtzGraphics && DateTime.UtcNow - _ytzGraphicsShownUtc > TimeSpan.FromSeconds(15)) _ = RefreshYtzGraphicsAsync();
+        if (YtzInsightsOpen) ShowYtzInsights(); // v2.9: the Insights page follows every sample
     }
 
     private async Task RecheckYtzIntelligenceAsync()
@@ -341,6 +342,7 @@ public partial class Form1
             });
             if (IsDisposed) return;
             ytzGraphicsView.ShowStatus(status, settings);
+            _ytzLastGraphicsStatus = status; // v2.9: Insights and the diagnostic package
             _ytzGraphicsShownUtc = DateTime.UtcNow;
         }
         catch
@@ -427,7 +429,9 @@ public partial class Form1
     private void ShowYtzLaunchMethod()
     {
         if (ytzLaunchView == null) return;
-        ytzLaunchView.ShowMethod(_strapSettings.LaunchMethod, LaunchMethods.Validate(_strapSettings.LaunchMethod));
+        YtzLaunchState state = ReadYtzLaunchState(detectProcesses: false);
+        ytzLaunchView.ShowMethod(_strapSettings.LaunchMethod, state.Report.Summary, state.Recommendation, _strapSettings.LaunchMethodMigratedFrom);
+        ShowYtzLaunchCompatibility(state);
     }
 
     private void SetYtzLaunchMethod(string method, bool confirm = true)
@@ -439,11 +443,16 @@ public partial class Form1
             return;
         }
 
-        if (confirm && next == LaunchMethods.Standard && StartupOptions.LayoutAuditFolder == null)
+        if (confirm && next != LaunchMethods.Enhanced && StartupOptions.LayoutAuditFolder == null)
         {
-            var text = new StringBuilder("Use the Standard Roblox Launch?").AppendLine().AppendLine();
-            text.AppendLine("Roblox's own installed client starts instead of " + AppBrand.Name + "'s client copy. Off with this method:");
-            foreach (LaunchFeature f in LaunchMethods.Compatibility.Where(f => !f.KeptInStandard)) text.AppendLine("  •  " + f.Feature);
+            var text = new StringBuilder("Use the " + LaunchMethods.DisplayName(next) + "?").AppendLine().AppendLine();
+            text.AppendLine(LaunchMethods.Summary(next)).AppendLine();
+            text.AppendLine("What changes compared with " + LaunchMethods.DisplayName(_strapSettings.LaunchMethod) + ":");
+            foreach (LaunchFeature f in LaunchMethods.Compatibility.Where(f => f.For(next) != f.For(_strapSettings.LaunchMethod)))
+            {
+                text.AppendLine("  •  " + f.Feature + ": " + f.For(next));
+            }
+
             text.AppendLine().AppendLine("Kept: account launches, Process Tuner, Solo Game Boost, sessions, Discord, health and Gaming Performance.");
             text.AppendLine().Append("Nothing is deleted. Restore Default switches back at any time.");
             if (MessageBox.Show(this, text.ToString(), "Launch Method", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
@@ -455,7 +464,7 @@ public partial class Form1
 
         _strapSettings.LaunchMethod = next;
         if (StartupOptions.LayoutAuditFolder == null) SaveStrapSettings();
-        RobloxLauncher.StandardLaunch = next == LaunchMethods.Standard;
+        RobloxLauncher.Method = next;
         ShowYtzLaunchMethod();
         LaunchMethodValidation v = LaunchMethods.Validate(next);
         lblStatus.Text = "Launch method: " + LaunchMethods.DisplayName(next) + " from the next launch · " + v.Status.ToLowerInvariant() + ".";
@@ -463,9 +472,12 @@ public partial class Form1
 
     private void ValidateYtzLaunchMethod()
     {
-        LaunchMethodValidation v = LaunchMethods.Validate(_strapSettings.LaunchMethod);
-        ShowYtzLaunchMethod();
-        lblStatus.Text = (v.Ready ? "✓ " : "") + LaunchMethods.DisplayName(_strapSettings.LaunchMethod) + ": " + v.Status + " · " + v.Detail;
+        YtzLaunchState state = ReadYtzLaunchState(detectProcesses: true);
+        LaunchMethodValidation v = state.Report.Summary;
+        ytzLaunchView.ShowMethod(_strapSettings.LaunchMethod, v, state.Recommendation, _strapSettings.LaunchMethodMigratedFrom);
+        ShowYtzLaunchCompatibility(state);
+        lblStatus.Text = (v.Ready ? "✓ " : "") + LaunchMethods.DisplayName(_strapSettings.LaunchMethod) + ": " + v.Status + " · " + v.Detail +
+                         (state.Recommendation.Differs ? "  Recommended: " + LaunchMethods.DisplayName(state.Recommendation.Recommended) + "." : string.Empty);
     }
 
     // =====================================================================
@@ -497,7 +509,7 @@ public partial class Form1
         return new[]
         {
             ("Performance-Intelligence.txt", intelligence.ToString()),
-            ("Launch-Method.txt", LaunchMethods.ToText(_strapSettings.LaunchMethod)),
+            ("Launch-Method.txt", YtzLaunchMethodText()), // v2.9: + validation checks, recommendation, processes, tools
             ("Verification-History.txt", history.ToString())
         };
     }

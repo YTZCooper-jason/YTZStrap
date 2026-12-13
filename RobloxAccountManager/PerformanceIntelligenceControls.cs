@@ -328,11 +328,62 @@ public sealed record GraphicsPreferenceStatus(
     public static readonly GraphicsPreferenceStatus Empty = new("Checking…", "--", "--", "--", GraphicsPreference.NotSet, "Checking…", HealthLevel.NotApplicable,
         Array.Empty<GraphicsClientState>(), 0);
 
+    // v2.9 Graphics Assignment: which GPU Roblox is on, which one it should be on, what that changes,
+    // and whether a running client's 3D work (Windows' GPU engine counters) confirms it.
+    public string CurrentGpu { get; init; } = "Checking…";
+    public string RecommendedGpu { get; init; } = "Checking…";
+    public string ExpectedImpact { get; init; } = "--";
+    public string Validation { get; init; } = "Checking…";
+    public HealthLevel ValidationLevel { get; init; } = HealthLevel.NotApplicable;
+    public string ValidationDetail { get; init; } = string.Empty;
+
+    public string ToText() =>
+        "GRAPHICS ASSIGNMENT\nDetected GPUs: " + Detected + "\nIntegrated GPU: " + Integrated + "\nDedicated GPU: " + Dedicated +
+        "\nCurrent GPU: " + CurrentGpu + "\nRecommended GPU: " + RecommendedGpu + "\nExpected Impact: " + ExpectedImpact +
+        "\nValidation Status: " + Validation + (ValidationDetail.Length > 0 ? " - " + ValidationDetail : string.Empty) +
+        "\nAssignment: " + Current + " (" + Status + ")\n";
+
+    /// <summary>
+    /// v2.9: the adapter a running Roblox client renders on, from the GPU engine counters the
+    /// health sampling already collects (SystemMonitor.RenderingAdapters); null when no client is
+    /// drawing. Process names only: no Roblox process is opened.
+    /// </summary>
+    public static GpuAdapterInfo? RobloxRenderAdapter(GpuReport gpu, out int clientsDrawing)
+    {
+        clientsDrawing = 0;
+        if (LiveClientGuard.BackgroundTuneDisabled) return null;
+        try
+        {
+            IReadOnlyDictionary<int, (string Luid, double Percent)> rendering = SystemMonitor.RenderingAdapters;
+            if (rendering.Count == 0) return null;
+            var seen = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
+            foreach (string name in RobloxProcessIdentity.GameProcessNames)
+            {
+                System.Diagnostics.Process[] processes = System.Diagnostics.Process.GetProcessesByName(name);
+                foreach (System.Diagnostics.Process p in processes)
+                {
+                    if (rendering.TryGetValue(p.Id, out var r) && r.Percent > 0.5)
+                    {
+                        clientsDrawing++;
+                        seen[r.Luid] = (seen.TryGetValue(r.Luid, out double v) ? v : 0) + r.Percent;
+                    }
+
+                    p.Dispose();
+                }
+            }
+
+            string? busiest = seen.OrderByDescending(s => s.Value).Select(s => s.Key).FirstOrDefault();
+            return busiest == null ? null : GpuDetector.AdapterByLuid(gpu, busiest);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
     public string RecommendedText => Recommended == GraphicsPreference.HighPerformance ? "High performance (dedicated GPU)" : "System default (one GPU)";
 
-    /// <summary>"NVIDIA GeForce GTX 1650 Ti", not "NVIDIA NVIDIA GeForce…": the vendor only when the model lacks it.</summary>
-    private static string AdapterName(GpuAdapterInfo a) =>
-        a.Model.Contains(a.VendorName, StringComparison.OrdinalIgnoreCase) ? a.Model : a.VendorName + " " + a.Model;
+    private static string AdapterName(GpuAdapterInfo a) => a.DisplayName;
 
     /// <summary>Reads the assignment of every managed Roblox client (registry reads only). Never throws.</summary>
     public static GraphicsPreferenceStatus Read(GpuReport gpu, int backedUp)
@@ -369,11 +420,46 @@ public sealed record GraphicsPreferenceStatus(
                 : clients.Any(c => c.Preference == GraphicsPreference.PowerSaving) ? ("Roblox is set to the integrated GPU", HealthLevel.Critical)
                 : ("Windows may pick the integrated GPU", HealthLevel.Warning);
 
+            // v2.9: the GPU itself, not only the preference.
+            GpuAdapterInfo? recommendedGpu = dedicated ?? integrated;
+            GpuAdapterInfo? assigned = !gpu.Hybrid ? recommendedGpu
+                : clients.Count > 0 && clients.All(c => c.Preference == GraphicsPreference.HighPerformance) ? dedicated
+                : clients.Count > 0 && clients.All(c => c.Preference == GraphicsPreference.PowerSaving) ? integrated
+                : null;
+            GpuAdapterInfo? drawing = RobloxRenderAdapter(gpu, out int drawingClients);
+            string currentGpu = clients.Count == 0 ? "Roblox not installed"
+                : drawing != null ? AdapterName(drawing) + "  ·  measured"
+                : assigned != null ? AdapterName(assigned) + "  ·  " + GpuDetector.PreferenceName(clients[0].Preference).ToLowerInvariant()
+                : clients.All(c => !c.HasEntry) ? "Windows decides  ·  not configured" : "Mixed  ·  see Roblox Clients";
+            string recommendedText = recommendedGpu == null ? "Unknown (no adapter reported)" : AdapterName(recommendedGpu) + (gpu.Hybrid ? "  ·  High performance" : "  ·  the only GPU");
+            string impact = clients.Count == 0 || recommendedGpu == null ? "--"
+                : !gpu.Hybrid ? "None · one GPU, nothing to change"
+                : (drawing ?? assigned) == dedicated ? "None · already on the dedicated GPU"
+                : (drawing ?? assigned) == integrated ? "High · the dedicated GPU is usually much faster"
+                : "Medium · Windows may run Roblox on the integrated GPU";
+
+            (string validation, HealthLevel vLevel, string vDetail) = clients.Count == 0 ? ("Not applicable", HealthLevel.NotApplicable, string.Empty)
+                : drawing != null && recommendedGpu != null && drawing == recommendedGpu ? ("Verified · Roblox renders on " + (gpu.Hybrid ? "the dedicated GPU" : "the GPU"), HealthLevel.Good,
+                    drawingClients + " running client" + (drawingClients == 1 ? "" : "s") + " measured with Windows' GPU engine counters.")
+                : drawing != null ? ("Mismatch · Roblox renders on " + AdapterName(drawing), HealthLevel.Critical,
+                    "Apply High Performance, then restart Roblox: Windows applies a graphics preference when the game starts.")
+                : !gpu.Hybrid ? ("Valid · one GPU", HealthLevel.Good, "Start Roblox to measure which GPU it renders on.")
+                : level == HealthLevel.Good ? ("Valid setting · not measured yet", HealthLevel.Good, "Start Roblox: the GPU engine counters then confirm the assignment.")
+                : (level == HealthLevel.Critical ? "Invalid · set to the integrated GPU" : "Not set · Windows decides", level, "Apply High Performance to assign the dedicated GPU.");
+
             return new GraphicsPreferenceStatus(detected,
                 integrated == null ? "None" : AdapterName(integrated),
                 dedicated == null ? "None" : AdapterName(dedicated) +
                                              (dedicated.DedicatedVideoBytes > 0 ? "  ·  " + SystemMonitor.FormatBytes(dedicated.DedicatedVideoBytes) : string.Empty),
-                current, recommended, status, level, clients, backedUp);
+                current, recommended, status, level, clients, backedUp)
+            {
+                CurrentGpu = currentGpu,
+                RecommendedGpu = recommendedText,
+                ExpectedImpact = impact,
+                Validation = validation,
+                ValidationLevel = vLevel,
+                ValidationDetail = vDetail
+            };
         }
         catch
         {
@@ -431,7 +517,8 @@ public sealed class GraphicsPreferenceControl : GamingDashboardBase
         _clientsCard = AddCard("Roblox Clients", string.Empty);
         _verifyCard = AddCard("GPU Change Verification", string.Empty);
 
-        _prefRows = new[] { "Detected GPUs", "Integrated GPU", "Dedicated GPU", "Current Assignment", "Recommended", "Status" }.Select(n => AddRow(_prefCard, n)).ToArray();
+        // v2.9: Current GPU, Recommended GPU, Expected Impact and Validation Status (the GPUs detected are the first two rows).
+        _prefRows = new[] { "Integrated GPU", "Dedicated GPU", "Current GPU", "Recommended GPU", "Expected Impact", "Validation Status" }.Select(n => AddRow(_prefCard, n)).ToArray();
         _clientRows = new[] { AppBrand.Name + " client", "Roblox (stock)", "Saved originals" }.Select(n => AddRow(_clientsCard, n)).ToArray();
 
         _btnHigh = new StrapButton { Name = "btnGfxHighPerformance", Text = "Apply High Performance", TabIndex = 0 };
@@ -485,12 +572,14 @@ public sealed class GraphicsPreferenceControl : GamingDashboardBase
     public void ShowStatus(GraphicsPreferenceStatus status, IReadOnlyList<WinTweakStatus> settings)
     {
         if (IsDisposed) return;
-        SetRow(_prefRows[0], status.Detected);
-        SetRow(_prefRows[1], status.Integrated, status.Integrated == "None" ? StrapPalette.Muted : null);
-        SetRow(_prefRows[2], status.Dedicated, status.Dedicated == "None" ? StrapPalette.Muted : null);
-        SetRow(_prefRows[3], status.Current, status.Level == HealthLevel.NotApplicable ? StrapPalette.Muted : null);
-        SetRow(_prefRows[4], status.RecommendedText);
-        SetRow(_prefRows[5], status.Status, LevelColor(status.Level));
+        SetRow(_prefRows[0], status.Integrated, status.Integrated == "None" ? StrapPalette.Muted : null, "Detected: " + status.Detected + "\nIntegrated: " + status.Integrated);
+        SetRow(_prefRows[1], status.Dedicated, status.Dedicated == "None" ? StrapPalette.Muted : null, "Detected: " + status.Detected + "\nDedicated: " + status.Dedicated);
+        SetRow(_prefRows[2], status.CurrentGpu, status.Level == HealthLevel.NotApplicable ? StrapPalette.Muted : null,
+            status.CurrentGpu + "\nAssignment: " + status.Current + " (" + status.Status + ")");
+        SetRow(_prefRows[3], status.RecommendedGpu, null, status.RecommendedText);
+        SetRow(_prefRows[4], status.ExpectedImpact, status.ExpectedImpact.StartsWith("High", StringComparison.Ordinal) ? StrapPalette.Amber : null);
+        SetRow(_prefRows[5], status.Validation, status.ValidationLevel == HealthLevel.NotApplicable ? StrapPalette.Muted : LevelColor(status.ValidationLevel),
+            status.Validation + (status.ValidationDetail.Length > 0 ? "\n" + status.ValidationDetail : string.Empty));
 
         for (int i = 0; i < 2; i++)
         {
@@ -635,188 +724,7 @@ public sealed class GraphicsPreferenceControl : GamingDashboardBase
     }
 }
 
-/// <summary>
-/// v2.8 "Launch Method" page (Appearance > Launch Method): YTZStrap Enhanced Launch or the Standard
-/// Roblox Launch, what each one does, its impact and feature compatibility, validation and the
-/// way back to the default. Display only.
-/// </summary>
-public sealed class LaunchMethodControl : GamingDashboardBase
-{
-    private const int RowAHeight = 196;
-    private const int RowBHeight = 262;
-    private const int RowCHeight = 118;
-
-    private readonly StrapCard _methodCard;
-    private readonly StrapCard _compatCard;
-    private readonly StrapCard _validationCard;
-    private readonly StrapCard _restoreCard;
-
-    private readonly StrapSegmented _segMethod;
-    private readonly Row[] _methodRows;
-    private readonly Row[] _validationRows;
-    private readonly Row[] _restoreRows;
-    private readonly StrapButton _btnValidate;
-    private readonly StrapButton _btnRestore;
-    private readonly (Label Feature, Label Enhanced, Label Standard)[] _compat;
-    private readonly (Label Feature, Label Enhanced, Label Standard) _compatHeader;
-    private bool _loading;
-
-    public event EventHandler<string>? MethodSelected;
-    public event EventHandler? ValidateRequested;
-    public event EventHandler? RestoreDefaultRequested;
-
-    public LaunchMethodControl()
-    {
-        _methodCard = AddCard("Launch Method", "Choose how Roblox starts. Changes nothing in Roblox or Windows until the next launch");
-        _compatCard = AddCard("Feature Compatibility", "What each method keeps");
-        _validationCard = AddCard("Validation", string.Empty);
-        _restoreCard = AddCard("Restore", string.Empty);
-
-        _segMethod = new StrapSegmented { Name = "segLaunchMethod", TabIndex = 0 };
-        _segMethod.SetItems(new[] { AppBrand.Name + " Enhanced Launch (Recommended)", "Standard Roblox Launch" }, 0);
-        _segMethod.SelectedIndexChanged += (_, _) =>
-        {
-            if (_loading) return;
-            MethodSelected?.Invoke(this, _segMethod.SelectedIndex == 1 ? LaunchMethods.Standard : LaunchMethods.Enhanced);
-        };
-        Tips.SetToolTip(_segMethod, "Enhanced: " + LaunchMethods.Summary(LaunchMethods.Enhanced) + "\nStandard: " + LaunchMethods.Summary(LaunchMethods.Standard));
-        _methodCard.Controls.Add(_segMethod);
-
-        _methodRows = new[] { "Current Launch Method", "What It Does", "Impact" }.Select(n => AddRow(_methodCard, n)).ToArray();
-        _validationRows = new[] { "Status", "Detail", "Diagnostics" }.Select(n => AddRow(_validationCard, n)).ToArray();
-        _restoreRows = new[] { "Saved In", "Backed Up By", "Default" }.Select(n => AddRow(_restoreCard, n)).ToArray();
-
-        _btnValidate = new StrapButton { Name = "btnLaunchValidate", Text = "Validate", Kind = StrapButton.ButtonKind.Secondary, TabIndex = 1 };
-        _btnValidate.Click += (_, _) => ValidateRequested?.Invoke(this, EventArgs.Empty);
-        Tips.SetToolTip(_btnValidate, "Checks that the chosen method can start Roblox on this PC. Starts nothing.");
-        _btnRestore = new StrapButton { Name = "btnLaunchRestore", Text = "Restore Default", Kind = StrapButton.ButtonKind.Secondary, TabIndex = 2 };
-        _btnRestore.Click += (_, _) => RestoreDefaultRequested?.Invoke(this, EventArgs.Empty);
-        Tips.SetToolTip(_btnRestore, "Back to " + LaunchMethods.DisplayName(LaunchMethods.Enhanced) + ", the behavior of every earlier version.");
-        _methodCard.Controls.Add(_btnValidate);
-        _methodCard.Controls.Add(_btnRestore);
-
-        _compatHeader = (NewLabel("Feature", StrapFonts.Small, "muted"), NewLabel("Enhanced", StrapFonts.Small, "muted"), NewLabel("Standard", StrapFonts.Small, "muted"));
-        _compatCard.Controls.Add(_compatHeader.Feature);
-        _compatCard.Controls.Add(_compatHeader.Enhanced);
-        _compatCard.Controls.Add(_compatHeader.Standard);
-        _compat = LaunchMethods.Compatibility.Select(f =>
-        {
-            var row = (NewLabel(f.Feature, StrapFonts.Body, "text"), NewLabel(f.Enhanced, StrapFonts.BodySemibold, "dynamic"), NewLabel(f.Standard, StrapFonts.BodySemibold, "dynamic"));
-            row.Item2.ForeColor = StrapPalette.Emerald;
-            row.Item3.ForeColor = f.KeptInStandard ? StrapPalette.Emerald : StrapPalette.Amber;
-            _compatCard.Controls.Add(row.Item1);
-            _compatCard.Controls.Add(row.Item2);
-            _compatCard.Controls.Add(row.Item3);
-            return row;
-        }).ToArray();
-
-        LayoutPage();
-    }
-
-    public void ShowMethod(string method, LaunchMethodValidation validation)
-    {
-        _loading = true;
-        try
-        {
-            _segMethod.SetSelectedSilently(LaunchMethods.IsStandard(method) ? 1 : 0);
-        }
-        finally
-        {
-            _loading = false;
-        }
-
-        bool standard = LaunchMethods.IsStandard(method);
-        SetRow(_methodRows[0], LaunchMethods.DisplayName(method) + (standard ? string.Empty : "  ·  default"), standard ? StrapPalette.Amber : StrapPalette.Emerald);
-        SetRow(_methodRows[1], LaunchMethods.Summary(method));
-        SetRow(_methodRows[2], LaunchMethods.Impact(method), standard ? StrapPalette.Amber : StrapPalette.Emerald);
-        SetRow(_validationRows[0], validation.Status, LevelColor(validation.Level));
-        SetRow(_validationRows[1], validation.Detail);
-        SetRow(_validationRows[2], "Included in the diagnostic package", StrapPalette.Muted,
-            "Health & Diagnostics > Diagnostics > Export Diagnostic Package includes Launch-Method.txt (no paths).");
-        SetRow(_restoreRows[0], "StrapData\\" + StrapSettings.FileName, StrapPalette.Muted);
-        SetRow(_restoreRows[1], "Config Backup (Engine & FastFlags)", StrapPalette.Muted, "Config Backup exports every StrapData setting, including the launch method.");
-        SetRow(_restoreRows[2], LaunchMethods.DisplayName(LaunchMethods.Enhanced), StrapPalette.Muted);
-        _btnRestore.Enabled = standard;
-        LayoutPage();
-    }
-
-    protected override void LayoutPage()
-    {
-        if (_compat == null) return; // During construction.
-
-        SuspendLayout();
-        try
-        {
-            int width = Math.Max(S(700), ClientSize.Width);
-            int gap = S(Gap);
-            int half = (width - gap) / 2;
-
-            int y = 0;
-            _methodCard.SetBounds(0, y, width, S(RowAHeight));
-            y += S(RowAHeight) + gap;
-            _compatCard.SetBounds(0, y, width, S(RowBHeight));
-            y += S(RowBHeight) + gap;
-            _validationCard.SetBounds(0, y, half, S(RowCHeight));
-            _restoreCard.SetBounds(half + gap, y, width - half - gap, S(RowCHeight));
-
-            int segWidth = Math.Min(_segMethod.PreferredContentWidth(), _methodCard.Width - S(32));
-            _segMethod.SetBounds(S(16), _methodCard.ContentTop, segWidth, S(32));
-
-            int buttonsTop = _methodCard.Height - S(14) - S(32);
-            int restoreWidth = TextRenderer.MeasureText(_btnRestore.Text, _btnRestore.Font).Width + S(36);
-            int validateWidth = Math.Max(S(110), TextRenderer.MeasureText(_btnValidate.Text, _btnValidate.Font).Width + S(36));
-            _btnRestore.SetBounds(_methodCard.Width - S(16) - restoreWidth, buttonsTop, restoreWidth, S(32));
-            _btnValidate.SetBounds(_btnRestore.Left - S(10) - validateWidth, buttonsTop, validateWidth, S(32));
-
-            // Rows below the choice, left of the buttons on the last row.
-            int rowsTop = _methodCard.ContentTop + S(40);
-            int inner = _methodCard.Width - S(28);
-            int nameWidth = (int)(inner * 0.22);
-            for (int i = 0; i < _methodRows.Length; i++)
-            {
-                int ry = rowsTop + i * S(28);
-                int valueRight = ry + S(26) > buttonsTop ? _btnValidate.Left - S(12) : S(14) + inner;
-                _methodRows[i].Name.SetBounds(S(14), ry, nameWidth - S(6), S(26));
-                Fit(_methodRows[i].Name, _methodRows[i].NameText);
-                _methodRows[i].Value.SetBounds(S(14) + nameWidth, ry, valueRight - S(14) - nameWidth, S(26));
-                Fit(_methodRows[i].Value, _methodRows[i].ValueText);
-            }
-
-            // Compatibility table.
-            int cInner = _compatCard.Width - S(32);
-            int featureWidth = (int)(cInner * 0.42), methodWidth = (cInner - featureWidth) / 2;
-            int cTop = _compatCard.ContentTop - S(4);
-            void Place((Label Feature, Label Enhanced, Label Standard) row, int ry, int height)
-            {
-                row.Feature.SetBounds(S(16), ry, featureWidth - S(8), height);
-                row.Enhanced.SetBounds(S(16) + featureWidth, ry, methodWidth - S(8), height);
-                row.Standard.SetBounds(S(16) + featureWidth + methodWidth, ry, methodWidth - S(8), height);
-            }
-
-            Place(_compatHeader, cTop, S(20));
-            Fit(_compatHeader.Feature, "Feature");
-            Fit(_compatHeader.Enhanced, LaunchMethods.DisplayName(LaunchMethods.Enhanced));
-            Fit(_compatHeader.Standard, LaunchMethods.DisplayName(LaunchMethods.Standard));
-            for (int i = 0; i < _compat.Length; i++)
-            {
-                LaunchFeature f = LaunchMethods.Compatibility[i];
-                Place(_compat[i], cTop + S(22) + i * S(22), S(22));
-                Fit(_compat[i].Feature, f.Feature);
-                Fit(_compat[i].Enhanced, f.Enhanced);
-                Fit(_compat[i].Standard, f.Standard);
-            }
-
-            LayoutRows(_validationCard, _validationRows, 24, 0.26);
-            LayoutRows(_restoreCard, _restoreRows, 24, 0.32);
-        }
-        finally
-        {
-            ResumeLayout(false);
-        }
-
-        Invalidate(true);
-    }
-}
+// v2.9: LaunchMethodControl moved to LaunchCompatibilityControls.cs (three launch methods).
 
 /// <summary>
 /// v2.8 "Privacy &amp; Security" page (About > Privacy &amp; Security): what YTZStrap accesses and
@@ -825,7 +733,9 @@ public sealed class LaunchMethodControl : GamingDashboardBase
 /// </summary>
 public sealed class PrivacySecurityControl : GamingDashboardBase
 {
-    private static readonly (string Title, string Subtitle, string[] Lines)[] Cards =
+    private readonly (string Title, string Subtitle, string[] Lines)[] Cards;
+
+    private static readonly (string Title, string Subtitle, string[] Lines)[] PrivacyCards =
     {
         ("What " + AppBrand.Name + " Accesses", "Only what a feature needs, only on this PC", new[]
         {
@@ -880,8 +790,63 @@ public sealed class PrivacySecurityControl : GamingDashboardBase
     private readonly StrapCard[] _cards;
     private readonly Label[][] _lines;
 
-    public PrivacySecurityControl()
+    /// <summary>
+    /// v2.9 "Data & Launch Transparency" (About > Transparency): how each launch method, backups,
+    /// data, cookie authentication, diagnostics, config backups and reports are handled.
+    /// </summary>
+    public static readonly (string Title, string Subtitle, string[] Lines)[] TransparencyCards =
     {
+        ("Launch Methods", "Three ways to start Roblox; you choose (Appearance)", new[]
+        {
+            "Enhanced: " + AppBrand.Name + "'s client copy, stock Roblox untouched",
+            "RobloxPlayerBeta: the stock client, started directly",
+            "Standard: the same login link, given to Roblox's launcher",
+            "No method injects, patches or reads Roblox's memory"
+        }),
+        ("Backup Handling", "Every change is saved first and restorable", new[]
+        {
+            "Windows values are saved before any change, then validated",
+            "Backups use %LOCALAPPDATA% tokens, never your user name",
+            "Restore Originals or the .reg file puts everything back",
+            "Older backups migrate forward; the original file is kept"
+        }),
+        ("Data Usage", "Used on this PC for the feature you see", new[]
+        {
+            "Scores, trends and snapshots stay in StrapData",
+            "Process names are read to detect Roblox and known tools",
+            "Nothing is uploaded: no telemetry, no analytics service",
+            "Trends reuse saved snapshots; no new background service"
+        }),
+        ("Cookie Authentication", "How account cookies sign you in", new[]
+        {
+            "A cookie only requests a one-time Roblox login ticket",
+            "The ticket goes to Roblox's client, whichever method",
+            "Cookies are DPAPI-encrypted and sent only to roblox.com",
+            "Cookies never appear in logs, reports or backups in clear"
+        }),
+        ("Diagnostics Handling", "Made only when you export a package", new[]
+        {
+            "Launch-Method.txt: checks, recommendation, tool names",
+            "Scrubbed: no names, paths, addresses or account IDs",
+            "Saved only where you choose; nothing is sent",
+            "The Roblox process list holds names and methods only"
+        }),
+        ("Config Backups & Reports", "Portable and readable without " + AppBrand.Name, new[]
+        {
+            "Config Backup exports every StrapData setting as files",
+            "The launch method is one readable value in the backup",
+            "Reports are plain text and Markdown you can read",
+            "A newer setting an older version cannot read is ignored"
+        })
+    };
+
+    public PrivacySecurityControl() : this(PrivacyCards)
+    {
+    }
+
+    public PrivacySecurityControl((string Title, string Subtitle, string[] Lines)[] cards)
+    {
+        Cards = cards;
         _cards = new StrapCard[Cards.Length];
         _lines = new Label[Cards.Length][];
         for (int c = 0; c < Cards.Length; c++)
